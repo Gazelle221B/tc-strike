@@ -1,4 +1,6 @@
-import { Bomb, Crosshair, Ear, Heart, Radio, Shield, Skull, Sword, Target, Zap } from 'lucide-preact'
+import { Bomb, Copy, Crosshair, Ear, Heart, Radio, Shield, Skull, Sword, Target, Zap } from 'lucide-preact'
+import { useState } from 'preact/hooks'
+import type { RoomInfo } from '../net/room'
 import { decodeAngles } from '../game/input'
 import { layout } from '../game/layout'
 import type { GameView, Vec3 } from '../game/layout'
@@ -27,7 +29,29 @@ export interface HudFrame {
 }
 
 const { phase, playerFlags: flags, bombState, interact } = layout
-export const playerName = (slot: number, settings: Settings) => slot === 0 ? settings.name : 'Bot ' + slot
+export const playerName = (slot: number, settings: Settings, room: RoomInfo) =>
+  slot === room.localSlot ? settings.name : room.members.find((p) => p.slot === slot)?.name ?? 'Bot ' + slot
+
+export const roomStatus = (room: RoomInfo) => ({
+  connecting: '接続中…', joining: '参加先を検索中…', host: 'ホスト', client: '参加中',
+  migrating: 'ホスト移行中…', offline: 'オフライン（ソロ）', error: 'オフライン（ソロ）',
+})[room.status]
+
+export function CopyRoomCode({ code }: { code: string }) {
+  const [message, setMessage] = useState('')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code)
+      setMessage('コピーしました')
+    } catch {
+      setMessage(code + ' を手動でコピーしてください')
+    }
+  }
+  return <span class="room-copy">
+    <button type="button" aria-label="部屋コードをコピー" title="コピー" onClick={() => void copy()}><Copy size={14} /></button>
+    {message && <small role="status">{message}</small>}
+  </span>
+}
 const [west, east, north, south] = mapData.bounds
 const radarWidth = east - west
 const radarHeight = south - north
@@ -107,8 +131,8 @@ function Hint({ id, settings, action }: { id: HintId; settings: Settings; action
   return <div class="hud-card hint" role="status">{text[id]}</div>
 }
 
-export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, echoes, hint, beepAt, blastAt, roundAt, now }: HudFrame & {
-  backend: Backend; settings: Settings
+export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, echoes, hint, beepAt, blastAt, roundAt, now, room }: HudFrame & {
+  backend: Backend; settings: Settings; room: RoomInfo
 }) {
   const local = view.players.find((p) => p.slot === view.header.localSlot)
   const camera = cameraPlayer(view)
@@ -139,16 +163,23 @@ export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, ech
       <Radar view={view} aim={aim} echoes={echoes} now={now} />
       <RoundStatus view={view} pulse={now - beepAt < 140} />
       <div class="hud-top-right">
-        <div class="hud-card room" aria-label="ソロルーム"><Radio size={14} /> <span>部屋</span><strong>ソロ</strong>
-          {backend === 'webgl2' && <small>WebGL2</small>}</div>
+        <div class="hud-card room" aria-label="部屋">
+          <Radio size={14} aria-hidden="true" />
+          {(room.status === 'host' || room.status === 'client' || room.status === 'migrating') && room.code &&
+            <><strong>{room.code}</strong><CopyRoomCode key={room.code} code={room.code} /><span>{room.humans} 人</span></>}
+          <span aria-live="polite">{roomStatus(room)}</span>
+          {room.ping !== undefined && <small aria-label="往復時間">{room.ping} ms</small>}
+          {backend === 'webgl2' && <small>WebGL2</small>}
+        </div>
+        {room.migration && <div class="hud-card room-migration" role="status">{room.migration}</div>}
         {kills.length > 0 && <ol class="kill-feed" aria-label="キルフィード" aria-live="polite">
           {kills.map((entry) => {
             const WeaponIcon = weaponIcons[entry.weapon] ?? Crosshair
             return <li key={entry.at + ':' + entry.killer + ':' + entry.victim}>
-              <span class={entry.team === localDef(view) ? 'ally-text' : 'enemy-text'}>{playerName(entry.killer, settings)}</span>
+              <span class={entry.team === localDef(view) ? 'ally-text' : 'enemy-text'}>{playerName(entry.killer, settings, room)}</span>
               <WeaponIcon size={13} aria-hidden="true" /><small>{params.weapons[entry.weapon]?.name}</small>
               {entry.head && <Target size={15} class="head-icon" aria-label="ヘッドショット" />}
-              <span class={entry.victimTeam === localDef(view) ? 'ally-text' : 'enemy-text'}>{playerName(entry.victim, settings)}</span>
+              <span class={entry.victimTeam === localDef(view) ? 'ally-text' : 'enemy-text'}>{playerName(entry.victim, settings, room)}</span>
             </li>
           })}
         </ol>}
@@ -179,7 +210,7 @@ export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, ech
         <div><Shield size={16} /><small>アーマー</small><strong>{view.local.armor}</strong></div>
       </div>
       <div class="hud-center">
-        {spectating && <div class="hud-card spectating" role="status"><Skull size={14} /> 観戦 · {playerName(view.view.spectateSlot, settings)}
+        {spectating && <div class="hud-card spectating" role="status"><Skull size={14} /> 観戦 · {playerName(view.view.spectateSlot, settings, room)}
           {Boolean(view.header.flags & layout.snapshotFlags.fastForward) && <strong>×4</strong>}</div>}
         {!spectating && hp === 0 && Boolean(view.header.flags & layout.snapshotFlags.fastForward) &&
           <div class="hud-card spectating" role="status">早送り <strong>×4</strong></div>}

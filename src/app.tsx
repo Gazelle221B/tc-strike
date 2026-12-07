@@ -6,6 +6,7 @@ import type { Aim, Echo, Panel } from './game/session'
 import { loadSettings, sanitizeSettings, saveSettings } from './game/settings'
 import type { Settings } from './game/settings'
 import { LocalSim, params } from './game/sim'
+import { initialRoom } from './net/room'
 import { effectiveFov, GameRenderer, GpuError } from './render/renderer'
 import type { Backend } from './render/renderer'
 import { Hud } from './ui/Hud'
@@ -33,6 +34,7 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
   const [, refreshSettings] = useState(0)
   const [screen, setScreen] = useState<Screen>({ kind: 'boot' })
   const [hud, setHud] = useState<HudFrame>()
+  const [room, setRoom] = useState(initialRoom)
   const [locking, setLocking] = useState(false)
   const [pointerError, setPointerError] = useState('')
   const [panel, setPanel] = useState<Panel>('none')
@@ -130,7 +132,7 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
         }, (next) => {
           setPanel(next)
           if (next === 'buy') setBuyStatus('')
-        }, setScoreboard, fatal)
+        }, setScoreboard, fatal, setRoom)
       } catch (error) {
         sim.game.free()
         throw error
@@ -167,24 +169,25 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
     if (patch.botDifficulty !== undefined) session.current?.updateSettings()
     refreshSettings((revision) => revision + 1)
   }, [settings])
+  const join = (code: string) => session.current?.join(code)
   const inGame = screen.kind === 'playing' || screen.kind === 'paused'
   const captured = import.meta.env.MODE === 'shots' && shot && shot !== 'buy' && screen.kind === 'ready'
 
   return (
     <main class="game">
       <canvas class="game-canvas" ref={canvas} aria-label="Mist Yard" />
-      {(inGame || captured) && hud && <Hud {...hud} backend={screen.backend} settings={settings} />}
+      {(inGame || captured) && hud && <Hud {...hud} backend={screen.backend} settings={settings} room={room} />}
       {screen.kind === 'boot' && <StatusMenu title="起動中…" />}
       {screen.kind === 'gpuError' && <GpuMenu error={screen.error} forced={forceWebGL}
         retry={() => restart(forceWebGL)} compatibility={() => restart(true)} />}
       {screen.kind === 'fatal' && <StatusMenu title={screen.gpuLost ? 'GPU デバイスが失われました' : 'ゲームを続行できません'}
         detail={screen.message} reload />}
       {screen.kind === 'ready' && !captured &&
-        <StartMenu start={start} paused={false} pending={locking} error={pointerError} />}
+        <StartMenu start={start} pending={locking} error={pointerError} room={room} join={join} />}
       {inGame && panel === 'buy' && hud && <BuyMenu view={hud.view} settings={settings} close={start} status={buyStatus}
         buy={(item) => session.current?.buy(item)} autoBuy={() => session.current?.autoBuy()} />}
-      {inGame && panel === 'settings' && <SettingsMenu settings={settings} update={update} resume={start} error={pointerError} />}
-      {inGame && scoreboard && hud && <Scoreboard view={hud.view} settings={settings} />}
+      {inGame && panel === 'settings' && <SettingsMenu settings={settings} update={update} resume={start} error={pointerError} room={room} join={join} />}
+      {inGame && scoreboard && hud && <Scoreboard view={hud.view} settings={settings} room={room} />}
     </main>
   )
 }

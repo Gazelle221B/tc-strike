@@ -115,6 +115,23 @@
 .room { display: flex; align-items: center; gap: 7px; padding: 5px 10px; font-size: 0.75rem; }
 .room span, .room small { color: var(--text-dim); }
 .room strong { font-size: 0.8rem; }
+.room-copy { display: inline-flex; align-items: center; gap: 6px; }
+.room-copy button {
+  display: inline-grid; place-items: center; padding: 3px; border: 1px solid var(--border);
+  border-radius: var(--r-sm); color: var(--text); background: var(--fill-1); pointer-events: auto; cursor: pointer;
+}
+.room-copy button:hover { background: var(--fill-2); }
+.room-migration { color: var(--warn); font-size: 0.85rem; }
+.room-controls { margin: var(--sp-3) 0; }
+.room-menu-status, .room-controls > .room-copy { display: inline-flex; margin: 0 8px 8px 0; }
+.menu .room-copy button { min-height: 30px; }
+.room-controls form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp-2); }
+.room-controls label { display: grid; gap: 4px; font-size: 0.8rem; }
+.room-controls input {
+  width: 9ch; min-height: 44px; padding: 0 0.6em; color: var(--text);
+  background: var(--fill-1); border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  font: 1rem ui-monospace, monospace; letter-spacing: 0.10em;
+}
 .kill-feed { display: grid; justify-items: end; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .kill-feed li { display: flex; align-items: center; gap: 5px; background: var(--glass-2); border: 1px solid var(--border);
   border-radius: var(--r-sm); padding: 3px 7px; font-size: 0.75rem; }

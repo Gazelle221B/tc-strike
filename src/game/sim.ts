@@ -33,7 +33,15 @@ export class LocalSim {
     return new LocalSim(new Game(paramsJson, mapJson, seed, 0), memory)
   }
 
-  private constructor(readonly game: Game, private readonly memory: WebAssembly.Memory) {}
+  private constructor(public game: Game, private readonly memory: WebAssembly.Memory) {}
+
+  reset(seed: number, role: 0 | 1) {
+    const game = new Game(paramsJson, mapJson, seed, role)
+    this.game.free()
+    this.game = game
+    this.cachedView = undefined
+    return game
+  }
 
   readView(slot: number, alpha: number) {
     this.game.view(slot, alpha)

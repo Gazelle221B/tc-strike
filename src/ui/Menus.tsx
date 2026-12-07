@@ -5,22 +5,42 @@ import type { GameView } from '../game/layout'
 import { defaultKeys, isBinding, keyLabel } from '../game/settings'
 import type { Settings } from '../game/settings'
 import { mapData, params } from '../game/sim'
-import { playerName } from './Hud'
+import { CopyRoomCode, playerName, roomStatus } from './Hud'
+import type { RoomInfo } from '../net/room'
 
-export function StartMenu({ paused, pending, error, start }: {
-  paused: boolean; pending: boolean; error: string; start: () => void
+function RoomControls({ room, join }: { room: RoomInfo; join: (code: string) => void }) {
+  const [code, setCode] = useState('')
+  return <div class="room-controls">
+    {room.migration && <p class="room-migration" role="status">{room.migration}</p>}
+    <div class="room-menu-status" role="status">
+      {room.message ?? roomStatus(room)}
+      {(room.status === 'host' || room.status === 'client') && room.code &&
+        <> · <strong>{room.code}</strong> · {room.humans} 人</>}
+    </div>
+    {(room.status === 'host' || room.status === 'client') && room.code && <CopyRoomCode key={room.code} code={room.code} />}
+    <form onSubmit={(event) => { event.preventDefault(); join(code) }}>
+      <label>部屋コード<input value={code} maxLength={5} required autoComplete="off" autoCapitalize="characters"
+        spellcheck={false} placeholder="ABCDE" onInput={(event) => setCode(event.currentTarget.value.toUpperCase())} /></label>
+      <button type="submit" disabled={room.status === 'joining' || room.status === 'migrating'}>部屋コードで参加</button>
+    </form>
+  </div>
+}
+
+export function StartMenu({ pending, error, start, room, join }: {
+  pending: boolean; error: string; start: () => void; room: RoomInfo; join: (code: string) => void
 }) {
   return (
     <div class="overlay">
       <section class="menu start-menu" aria-labelledby="menu-title">
-        <h1 id="menu-title">{paused ? 'ポーズ' : mapData.displayName}</h1>
-        <p>ソロ · 3 対 3</p>
+        <h1 id="menu-title">{mapData.displayName}</h1>
+        <p>3 対 3</p>
         <div class="actions">
           <button type="button" class="primary" disabled={pending} onClick={start}>
-            {paused ? 'プレイに戻る' : 'クリックで開始'}
+            クリックで開始
           </button>
         </div>
         {error && <p class="feedback" role="status">{error}</p>}
+        <RoomControls room={room} join={join} />
       </section>
     </div>
   )
@@ -54,17 +74,18 @@ export function BuyMenu({ view, settings, buy, autoBuy, close, status }: {
   </div>
 }
 
-export function Scoreboard({ view, settings }: { view: GameView; settings: Settings }) {
+export function Scoreboard({ view, settings, room }: { view: GameView; settings: Settings; room: RoomInfo }) {
   return <div class="overlay scoreboard-layer">
     <section class="menu scoreboard" aria-label="スコアボード">
       <h1>スコアボード</h1>
       {[false, true].map((def) => <table key={String(def)}>
         <thead><tr><th scope="col">{def ? 'DEF' : 'ATK'} <strong>{def ? view.header.scoreDef : view.header.scoreAtk}</strong></th>
-          <th scope="col">状態</th><th scope="col">キル</th><th scope="col">デス</th><th scope="col">武器</th></tr></thead>
+          <th scope="col">状態</th><th scope="col">キル</th><th scope="col">デス</th><th scope="col">武器</th><th scope="col">Ping</th></tr></thead>
         <tbody>{view.players.filter((p) => Boolean(p.flags & layout.playerFlags.def) === def).map((p) => (
           <tr key={p.slot} class={p.slot === view.header.localSlot ? 'local-player' : ''}>
-            <th scope="row">{playerName(p.slot, settings)}</th><td>{p.hp > 0 ? '生存' : '死亡'}</td>
+            <th scope="row">{playerName(p.slot, settings, room)}</th><td>{p.hp > 0 ? '生存' : '死亡'}</td>
             <td>{p.kills}</td><td>{p.deaths}</td><td>{params.weapons[p.weaponId]?.name}</td>
+            <td>{p.slot === room.localSlot && room.ping !== undefined ? room.ping + ' ms' : '—'}</td>
           </tr>
         ))}</tbody>
       </table>)}
@@ -80,8 +101,9 @@ const labels: Record<keyof Settings['keys'], string> = {
   fire: '射撃', scope: 'スコープ',
 }
 
-export function SettingsMenu({ settings, update, resume, error }: {
+export function SettingsMenu({ settings, update, resume, error, room, join }: {
   settings: Settings; update: (patch: Partial<Settings>) => void; resume: () => void; error: string
+  room: RoomInfo; join: (code: string) => void
 }) {
   const [binding, setBinding] = useState<keyof Settings['keys']>()
   const [feedback, setFeedback] = useState('')
@@ -132,6 +154,7 @@ export function SettingsMenu({ settings, update, resume, error }: {
       onMouseDownCapture={captureMouse} onContextMenu={(event) => event.preventDefault()}>
       <header class="menu-header"><h1>設定</h1><button ref={resumeRef} type="button" class="primary" onClick={resume}>プレイに戻る</button></header>
       {error && <p class="feedback" role="alert">{error}</p>}
+      <RoomControls room={room} join={join} />
       <div class="settings-columns">
         <div>
           <fieldset><legend>照準</legend>

@@ -166,6 +166,20 @@ impl World {
         true
     }
 
+    pub fn set_online(&mut self) {
+        if self.tick_count == 0 {
+            self.set_solo(false);
+        }
+        self.solo = false;
+        self.fast_forward = false;
+        self.buy_start.solo = false;
+    }
+
+    pub fn set_epoch(&mut self, epoch: u8) {
+        self.epoch = epoch;
+        self.buy_start.epoch = epoch;
+    }
+
     fn buy_duration(&self) -> u16 {
         if self.solo && self.round.number == 1 {
             self.timings.first_buy

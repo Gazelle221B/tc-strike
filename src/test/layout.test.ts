@@ -17,7 +17,7 @@ describe('WASM ABI', () => {
   })
 
   it('validates roles and configurations, routes Host methods and keeps reads pure', () => {
-    expect(() => new Game(paramsJson, mapJson, 1, 1)).toThrow('Client role is reserved for S4')
+    expect(() => new Game(paramsJson, mapJson, 1, 2)).toThrow('Unknown game role')
     expect(() => new Game('{}', mapJson, 1, 0)).toThrow()
     using game = new Game(paramsJson, mapJson, 1, 0)
     expect(game.content_hash()).toBeGreaterThan(0)

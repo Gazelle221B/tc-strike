@@ -1,0 +1,461 @@
+use std::collections::VecDeque;
+
+use crate::{
+    map::Map,
+    math::{fnv1a32_continue, Vec3},
+    params::{Params, TickTimes},
+    player::{self, InputCmd, PlayerState, SlotKind, USE},
+    round::{BombState, Phase, Team},
+    weapon::{self, Loadout},
+    wire::{self, Snapshot, SnapshotLocal, ViewExtra, MAX_VIEW_LEN, NONE},
+    world::World,
+};
+
+const INPUT_HISTORY: usize = 64;
+const SNAPSHOT_HISTORY: usize = 8;
+const INTERPOLATION_DELAY: u32 = 4;
+const CORRECTION_TICKS: f32 = 6.4;
+
+pub struct Replica {
+    params: Params,
+    timings: TickTimes,
+    map: Map,
+    seed: u32,
+    content_hash: u32,
+    pending: VecDeque<InputCmd>,
+    newest_input: Option<u32>,
+    predicted_seq: Option<u32>,
+    predicted: Option<PlayerState>,
+    previous_pos: Vec3,
+    history: VecDeque<Snapshot>,
+    ticks_since_snapshot: u32,
+    offset: Vec3,
+    correction_left: f32,
+    view_buffer: [u8; MAX_VIEW_LEN],
+    view_len: usize,
+}
+
+impl Replica {
+    pub fn new(params_json: &str, map_json: &str, seed: u32) -> Result<Self, String> {
+        let world = World::new(params_json, map_json, seed)?;
+        let content_hash = world.content_hash();
+        Ok(Self {
+            timings: world.params.ticks(),
+            params: world.params,
+            map: world.map,
+            seed,
+            content_hash,
+            pending: VecDeque::with_capacity(INPUT_HISTORY),
+            newest_input: None,
+            predicted_seq: None,
+            predicted: None,
+            previous_pos: Vec3::ZERO,
+            history: VecDeque::with_capacity(SNAPSHOT_HISTORY),
+            ticks_since_snapshot: 0,
+            offset: Vec3::ZERO,
+            correction_left: 0.0,
+            view_buffer: [0; MAX_VIEW_LEN],
+            view_len: 0,
+        })
+    }
+
+    pub fn local_input(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let Some(cmd) = InputCmd::decode(bytes) else {
+            return Vec::new();
+        };
+        if self.newest_input.is_some_and(|seq| !newer(cmd.seq, seq)) {
+            return Vec::new();
+        }
+        self.newest_input = Some(cmd.seq);
+        if self.pending.len() == INPUT_HISTORY {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(cmd);
+        let mut recent = [cmd; 3];
+        let count = self.pending.len().min(recent.len());
+        for (out, input) in recent[..count]
+            .iter_mut()
+            .rev()
+            .zip(self.pending.iter().rev())
+        {
+            *out = *input;
+        }
+        wire::encode_input_packet(&recent[..count]).unwrap_or_default()
+    }
+
+    pub fn apply_snapshot(&mut self, bytes: &[u8]) -> bool {
+        let Some(snapshot) = Snapshot::decode_for_map(bytes, &self.map) else {
+            return false;
+        };
+        let header = snapshot.header;
+        let previous = self.history.back();
+        if snapshot.view.is_some()
+            || header.flags & wire::FAST_FORWARD_FLAG != 0
+            || previous.is_some_and(|last| {
+                header.epoch != last.header.epoch
+                    || header.local_slot != last.header.local_slot
+                    || !newer(header.tick, last.header.tick)
+            })
+        {
+            return false;
+        }
+        let Some(mut player) = self.restore_player(&snapshot) else {
+            return false;
+        };
+        let hard_reset = previous.is_none_or(|last| {
+            (
+                header.round_no,
+                header.phase == Phase::Buy as u8,
+                player.alive(),
+            ) != (
+                last.header.round_no,
+                last.header.phase == Phase::Buy as u8,
+                self.predicted.as_ref().is_some_and(PlayerState::alive),
+            )
+        });
+        self.pending.retain(|cmd| newer(cmd.seq, header.ack_seq));
+        for &cmd in &self.pending {
+            self.step_player(&mut player, cmd, &snapshot);
+        }
+
+        let correction = self
+            .predicted
+            .as_ref()
+            .map_or(Vec3::ZERO, |old| old.position - player.position);
+        let error = correction.length();
+        if hard_reset || error >= 2.0 {
+            self.correction_left = 0.0;
+        } else if error >= 0.02 {
+            self.offset = self.offset * (self.correction_left / CORRECTION_TICKS) + correction;
+            self.correction_left = CORRECTION_TICKS;
+        }
+        self.previous_pos = player.position;
+        self.predicted = Some(player);
+        self.predicted_seq = self.newest_input;
+        self.ticks_since_snapshot = 0;
+        if hard_reset {
+            self.history.clear();
+        } else if self.history.len() == SNAPSHOT_HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(snapshot);
+        true
+    }
+
+    fn restore_player(&self, snapshot: &Snapshot) -> Option<PlayerState> {
+        let p = snapshot
+            .players
+            .iter()
+            .find(|p| p.slot == snapshot.header.local_slot)?;
+        let l = snapshot.local;
+        let weapon = &self.params.weapons[usize::from(p.weapon_id)];
+        if l.crouch_ticks > self.params.movement.crouch_ticks
+            || l.money > self.params.economy.max_money
+            || l.velocity.length() > 1024.0
+            || (p.weapon_id >= 2 && p.weapon_id != l.primary_id)
+        {
+            return None;
+        }
+        Some(PlayerState {
+            position: l.position,
+            velocity: l.velocity,
+            yaw: p.yaw,
+            pitch: p.pitch,
+            hp: p.hp,
+            armor: l.armor,
+            money: l.money,
+            grounded: p.flags & wire::GROUNDED != 0,
+            crouch_ticks: l.crouch_ticks,
+            prev_buttons: l.prev_buttons,
+            team: if p.flags & wire::DEF_TEAM != 0 {
+                Team::Def
+            } else {
+                Team::Atk
+            },
+            kind: SlotKind::Human,
+            difficulty: 0,
+            spawn_index: 0,
+            loadout: Loadout {
+                active: p.weapon_id,
+                primary: (l.primary_id != NONE).then_some(l.primary_id),
+                primary_ammo: l.primary,
+                pistol_ammo: l.pistol,
+                fire_cd: l.fire_cd,
+                reload_left: l.reload_left,
+                switch_left: l.switch_left,
+                shot_counter: l.shot_counter,
+                since_shot: u16::from(weapon.fire_interval_ticks.saturating_sub(l.fire_cd)),
+                spray: l.spray,
+                scoped: p.flags & wire::SCOPED != 0,
+                scope_after_bolt: false,
+            },
+            kills: p.kills,
+            deaths: p.deaths,
+            footstep_distance: 0.0,
+            last_noise_level: 0,
+            ready: false,
+        })
+    }
+
+    fn interact(&self, player: &PlayerState, snapshot: &Snapshot) -> u8 {
+        if !player.alive() {
+            return 0;
+        }
+        let h = snapshot.header;
+        let bomb = wire::from_cm(h.bomb_pos_cm);
+        if h.phase == Phase::Live as u8 && player.team == Team::Atk {
+            if h.bomb_state == BombState::Carried as u8
+                && h.bomb_slot == h.local_slot
+                && player.grounded
+                && self.map.site_at(player.position).is_some()
+            {
+                return 1;
+            }
+            if h.bomb_state == BombState::Dropped as u8
+                && (player.position - bomb).length() <= self.params.bomb.pickup_radius
+            {
+                return 3;
+            }
+        }
+        if h.phase == Phase::BombPlanted as u8
+            && player.team == Team::Def
+            && (player.position - bomb).length() <= self.params.bomb.defuse_radius
+            && self.map.los(
+                player.eye(&self.params.movement),
+                bomb + Vec3::new(0.0, 0.10, 0.0),
+            )
+        {
+            return 2;
+        }
+        0
+    }
+
+    fn step_player(&self, player: &mut PlayerState, cmd: InputCmd, snapshot: &Snapshot) {
+        if !player.alive() {
+            return;
+        }
+        let fighting = matches!(snapshot.header.phase, 1 | 2);
+        let interacting = cmd.down(USE) && matches!(self.interact(player, snapshot), 1 | 2);
+        let speed = player.loadout.max_speed(&self.params);
+        player::step(
+            player,
+            cmd,
+            &self.map,
+            &self.params.movement,
+            speed,
+            !fighting || interacting,
+        );
+        // Only local weapon presentation is predicted. Shot intents are discarded.
+        weapon::step(
+            player,
+            cmd,
+            &self.params,
+            &self.timings,
+            self.seed,
+            snapshot.header.local_slot,
+            fighting && !interacting,
+        );
+        player.prev_buttons = cmd.buttons;
+    }
+
+    pub fn tick(&mut self) {
+        self.ticks_since_snapshot = self.ticks_since_snapshot.saturating_add(1);
+        self.correction_left = (self.correction_left - 1.0).max(0.0);
+        let (Some(snapshot), Some(mut player)) = (self.history.back(), self.predicted.take())
+        else {
+            return;
+        };
+        self.previous_pos = player.position;
+        if let Some(&cmd) = self
+            .pending
+            .iter()
+            .find(|cmd| self.predicted_seq.is_none_or(|seq| newer(cmd.seq, seq)))
+        {
+            self.step_player(&mut player, cmd, snapshot);
+            self.predicted_seq = Some(cmd.seq);
+        }
+        self.predicted = Some(player);
+    }
+
+    pub fn view_tick(&self) -> u32 {
+        self.history.back().map_or(0, |snapshot| {
+            snapshot
+                .header
+                .tick
+                .saturating_add(self.ticks_since_snapshot)
+                .saturating_sub(INTERPOLATION_DELAY)
+                .min(snapshot.header.tick)
+        })
+    }
+
+    fn interpolate(&self, snapshot: &mut Snapshot, alpha: f32) {
+        let newest_tick = snapshot.header.tick;
+        let delay = INTERPOLATION_DELAY as f32 - self.ticks_since_snapshot as f32 - alpha;
+        // Relative tick differences avoid loss of precision for long matches.
+        let age = |s: &Snapshot| newest_tick.wrapping_sub(s.header.tick) as f32;
+        let mut frames = self.history.iter().rev();
+        let mut right = self.history.back().expect("view has a snapshot");
+        let left = frames
+            .find(|frame| {
+                if age(frame) >= delay {
+                    true
+                } else {
+                    right = frame;
+                    false
+                }
+            })
+            .or(self.history.front())
+            .expect("view has a snapshot");
+        let span = age(left) - age(right);
+        let blend = if span > 0.0 {
+            ((age(left) - delay) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        for player in &mut snapshot.players {
+            if player.slot == snapshot.header.local_slot {
+                continue;
+            }
+            let Some(a) = left.players.iter().find(|p| p.slot == player.slot) else {
+                continue;
+            };
+            let b = right
+                .players
+                .iter()
+                .find(|p| p.slot == player.slot)
+                .unwrap_or(a);
+            player.pos_cm =
+                wire::to_cm(wire::from_cm(a.pos_cm).lerp(wire::from_cm(b.pos_cm), blend));
+            let yaw_delta = b.yaw.wrapping_sub(a.yaw) as i16;
+            player.yaw = a
+                .yaw
+                .wrapping_add((f32::from(yaw_delta) * blend) as i16 as u16);
+            player.pitch =
+                (f32::from(a.pitch) + (f32::from(b.pitch) - f32::from(a.pitch)) * blend) as i16;
+        }
+    }
+
+    pub fn view(&mut self, slot: u8, alpha: f32) {
+        let (Some(mut snapshot), Some(player)) =
+            (self.history.back().cloned(), self.predicted.as_ref())
+        else {
+            return;
+        };
+        if slot != snapshot.header.local_slot || !alpha.is_finite() {
+            return;
+        }
+        let alpha = alpha.clamp(0.0, 1.0);
+        self.interpolate(&mut snapshot, alpha);
+        let correction = self.offset * ((self.correction_left - alpha).max(0.0) / CORRECTION_TICKS);
+        let position = self.previous_pos.lerp(player.position, alpha) + correction;
+        let w = &player.loadout;
+        let local = snapshot
+            .players
+            .iter_mut()
+            .find(|p| p.slot == slot)
+            .expect("validated local slot");
+        local.pos_cm = wire::to_cm(position);
+        local.yaw = player.yaw;
+        local.pitch = player.pitch;
+        local.weapon_id = w.active;
+        local.shot_seq = w.shot_counter as u8;
+        local.flags &= !(wire::CROUCHED | wire::GROUNDED | wire::RELOADING | wire::SCOPED);
+        local.flags |= (u8::from(player.crouch_ticks > 0) * wire::CROUCHED)
+            | (u8::from(player.grounded) * wire::GROUNDED)
+            | (u8::from(w.reload_left > 0) * wire::RELOADING)
+            | (u8::from(w.scoped) * wire::SCOPED);
+        snapshot.local = SnapshotLocal {
+            position,
+            velocity: player.velocity,
+            spray: w.spray,
+            money: player.money,
+            armor: player.armor,
+            crouch_ticks: player.crouch_ticks,
+            primary_id: w.primary.unwrap_or(NONE),
+            primary: w.primary_ammo,
+            pistol: w.pistol_ammo,
+            fire_cd: w.fire_cd,
+            reload_left: w.reload_left,
+            switch_left: w.switch_left,
+            shot_counter: w.shot_counter,
+            prev_buttons: player.prev_buttons,
+        };
+        let spectate = (!player.alive())
+            .then(|| {
+                snapshot
+                    .players
+                    .iter()
+                    .filter(|p| p.flags & wire::ALIVE != 0)
+                    .min_by_key(|p| {
+                        (
+                            (p.flags & wire::DEF_TEAM != 0) != (player.team == Team::Def),
+                            p.slot,
+                        )
+                    })
+            })
+            .flatten();
+        let m = &self.params.movement;
+        let config = &self.params.weapons[usize::from(w.active)];
+        let running = player.grounded
+            && player.crouch_ticks == 0
+            && player.prev_buttons & (player::WALK | player::CROUCH) == 0
+            && player.velocity.horizontal().length()
+                > w.max_speed(&self.params) * self.params.noise.footstep_speed_frac;
+        snapshot.view = Some(ViewExtra {
+            recoil_pitch: weapon::recoil_pitch(config, w.spray),
+            recoil_yaw: weapon::recoil_yaw(config, w.spray),
+            spread_rad: weapon::player_spread(player, &self.params),
+            eye_height: spectate.map_or_else(
+                || player.eye_height(m),
+                |p| {
+                    if p.flags & wire::CROUCHED != 0 {
+                        m.crouch_eye
+                    } else {
+                        m.eye
+                    }
+                },
+            ),
+            noise_level: u8::from(running),
+            interact: self.interact(player, &snapshot),
+            spectate_slot: spectate.map_or(NONE, |p| p.slot),
+        });
+        snapshot.header.flags |= wire::VIEW_FLAG;
+        if let Some(len) = snapshot.encode_into(&mut self.view_buffer) {
+            self.view_len = len;
+        }
+    }
+
+    pub fn content_hash(&self) -> u32 {
+        self.content_hash
+    }
+
+    pub fn view_ptr(&self) -> *const u8 {
+        self.view_buffer.as_ptr()
+    }
+
+    pub fn view_len(&self) -> usize {
+        self.view_len
+    }
+
+    pub fn los(&self, from: Vec3, to: Vec3) -> bool {
+        self.map.los(from, to)
+    }
+
+    pub fn state_hash(&self) -> u32 {
+        let mut hash = self.history.back().map_or(self.content_hash, |s| {
+            fnv1a32_continue(self.content_hash, &s.encode())
+        });
+        if let Some(player) = &self.predicted {
+            let bytes = serde_json::to_vec(player).expect("finite prediction state");
+            hash = fnv1a32_continue(hash, &bytes);
+        }
+        for cmd in &self.pending {
+            hash = fnv1a32_continue(hash, &cmd.encode());
+        }
+        hash
+    }
+}
+
+fn newer(current: u32, previous: u32) -> bool {
+    (1..=i32::MAX as u32).contains(&current.wrapping_sub(previous))
+}
