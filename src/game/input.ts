@@ -115,10 +115,9 @@ export class Input {
     document.addEventListener('mouseup', (e) => this.mouse.delete(e.button), { signal })
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal })
     document.addEventListener('keydown', (e) => {
-      if (this.routeKey(e) || !this.locked) return
       const keys = settings.keys
+      if (e.code === keys.fullscreen || this.routeKey(e) || !this.locked) return
       if (e.code === keys.menu) return
-      if (e.code === keys.fullscreen && keys.fullscreen === 'F11') return
       if (Object.values(keys).includes(e.code)) e.preventDefault()
       this.keys.add(e.code)
       if (e.repeat) return
@@ -126,10 +125,6 @@ export class Input {
       if (e.code === keys.pistol) this.selection = layout.weaponSelection.pistol
       if (e.code === keys.blade) this.selection = layout.weaponSelection.blade
       if (e.code === keys.previous) this.selection = this.previous
-      if (e.code === keys.fullscreen) {
-        void (document.fullscreenElement ? document.exitFullscreen() :
-          document.documentElement.requestFullscreen()).catch(() => {})
-      }
     }, { signal })
     document.addEventListener('keyup', (e) => this.keys.delete(e.code), { signal })
   }

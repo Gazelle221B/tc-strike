@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { toggleFullscreen } from './game/fullscreen'
 import { layout } from './game/layout'
 import type { GameView, Vec3 } from './game/layout'
 import { Session } from './game/session'
@@ -45,6 +46,17 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
   const shot = import.meta.env.MODE === 'shots'
     ? new URLSearchParams(location.search).get('shot')
     : null
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.code !== settings.keys.fullscreen) return
+      event.preventDefault()
+      if (event.repeat) return
+      void toggleFullscreen().catch((error: unknown) => console.error('Fullscreen toggle failed.', error))
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [settings])
 
   useEffect(() => {
     const surface = canvas.current
