@@ -139,13 +139,16 @@ it('joins with a scoped transport, possesses a bot, then resumes Buy without a s
       }), 'tc-strike:v1:ABCDE')
     const original = host.game
     const state = original.state_hash()
+    sendBeacon('original-host', 0)
     sendBeacon('original-host', 5)
+    sendBeacon('first-peer', 0)
     sendBeacon('first-peer', 5)
     expect(host.info.status).toBe('host')
     expect(host.info.humans).toBe(3)
     expect(host.game).toBe(original)
     expect(host.game.state_hash()).toBe(state)
     expect(first.info.status).toBe('client')
+    expect(first.info.localSlot).toBe(3)
     expect(positions.every((p) => p[0] === 0 && p[1] === 0 && p[2] === 0 && p[3] === 'tc-strike:v1:ABCDE')).toBe(true)
     expect((first.view().players.find((p) => p.slot === 3)?.flags ?? layout.playerFlags.bot) & layout.playerFlags.bot).toBe(0)
     // Spoofed commands have no access to an already possessed slot.
