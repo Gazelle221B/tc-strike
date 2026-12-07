@@ -13,10 +13,13 @@ export interface MapData {
 
 interface ParamsData {
   tickRate: number
-  move: { height: number; crouchHeight: number }
+  move: { height: number; crouchHeight: number; eye: number; crouchEye: number }
   combat: { headRadius: number; headOffset: number; bodyRadius: number; bodyTopOffset: number }
   view: { kickScale: number }
-  weapons: { name: string; scope?: { fovDeg: number } | null }[]
+  economy: { armorPrice: number }
+  round: { firstBuySec: number; buySec: number }
+  noise: { footstepRadius: number; landRadius: number; reloadRadius: number; interactRadius: number }
+  weapons: { name: string; price: number; automatic: boolean; noiseRadius: number; reloadSec: number; scope?: { fovDeg: number } | null }[]
 }
 
 export const mapData: MapData = JSON.parse(mapJson)

@@ -12,6 +12,9 @@ describe('input conversion', () => {
       .toBe(b.forward | b.right | b.jump | b.crouch | b.walk | b.reload | b.use | b.fire | b.scope)
     keys.delete('ArrowUp')
     expect(buttonMask(keys, new Set(), bindings) & b.forward).toBe(0)
+    const remapped = { ...bindings, fire: 'KeyV', scope: 'Mouse1' }
+    expect(buttonMask(new Set(['KeyV']), new Set([1]), remapped)).toBe(b.fire | b.scope)
+    expect(buttonMask(new Set(), new Set([0, 2]), remapped)).toBe(0)
   })
 
   it('wraps yaw and rounds/clamps signed pitch to the wire range', () => {

@@ -4,7 +4,8 @@ import {
 import type { BufferGeometry, Material, Texture } from 'three/webgpu'
 import { decodeAngles } from '../game/input'
 import { layout } from '../game/layout'
-import type { GameEvent, GameView } from '../game/layout'
+import type { Aim, Echo } from '../game/session'
+import type { GameEvent, GameView, Vec3 } from '../game/layout'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
 import { Actors, ViewModel } from './actors'
@@ -80,6 +81,11 @@ export class GameRenderer {
   private readonly model: ViewModel
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   private shotAt = -Infinity
+  private damageAt = -Infinity
+  private blastAt = -Infinity
+  private beepAt = -Infinity
+  private predictedAt = -Infinity
+  private predictedCounter?: number
   private width = 0
   private height = 0
   private scale = 0
@@ -87,7 +93,7 @@ export class GameRenderer {
   private constructor(private readonly renderer: WebGPURenderer, private readonly canvas: HTMLCanvasElement,
     private readonly settings: Settings, readonly backend: Backend, private readonly device?: GPUDevice) {
     renderer.shadowMap.enabled = settings.shadows
-    addMap(this.scene, settings.shadows)
+    addMap(this.scene, true)
     this.actors = new Actors(this.scene, settings)
     this.viewScene.add(new HemisphereLight('#dfe8f0', '#4a5560', 2.5))
     this.model = new ViewModel(this.viewScene)
@@ -114,22 +120,36 @@ export class GameRenderer {
     }
   }
 
-  draw(view: GameView, aim: { yaw: number; pitch: number }, events: GameEvent[], now: number) {
+  draw(view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], now: number,
+    los: (from: Vec3, to: Vec3) => boolean) {
     const ownSlot = view.header.localSlot
     const spectate = view.view.spectateSlot !== layout.none
     const cameraSlot = spectate ? view.view.spectateSlot : ownSlot
     const player = view.players.find((p) => p.slot === cameraSlot)
     const scoped = !!(player && player.flags & layout.playerFlags.scoped)
-    const weapon = player?.weaponId ?? -1
+    const weapon = player && player.hp > 0 ? player.weaponId : -1
     const look = spectate && player ? decodeAngles(player.yaw, player.pitch) : aim
     const position = player?.position ?? view.local.position
     this.camera.position.set(position[0], position[1] + view.view.eyeHeight, position[2])
-    const kick = this.reduced ? 0 : params.view.kickScale
-    this.camera.rotation.set(look.pitch + view.view.recoilPitch * kick,
-      look.yaw + view.view.recoilYaw * kick, 0, 'YXZ')
-    this.actors.update(view, cameraSlot)
-    this.resize(effectiveFov(view, this.settings))
     const kinds = layout.eventKind
+    for (const event of events) {
+      if ((event.kind === kinds.hitBody || event.kind === kinds.hitHead) && event.slotB === ownSlot) this.damageAt = now
+      if (event.kind === kinds.bombBeep || event.kind === kinds.planted) this.beepAt = now
+      if (event.kind === kinds.exploded) {
+        this.blastAt = now
+        this.effects.explode(event.position, now)
+      }
+    }
+    const kick = this.reduced ? 0 : params.view.kickScale
+    const hurt = this.reduced ? 0 : Math.PI / 360 * Math.max(0, 1 - (now - this.damageAt) / 100)
+    const shake = this.reduced ? 0 : 0.006 * Math.max(0, 1 - (now - this.blastAt) / 300)
+    this.camera.rotation.set(look.pitch + view.view.recoilPitch * kick + hurt + shake * Math.sin(now / 13),
+      look.yaw + view.view.recoilYaw * kick + shake * Math.cos(now / 19), 0, 'YXZ')
+    this.actors.update(view, cameraSlot, this.settings, now - this.beepAt < 140)
+    this.renderer.shadowMap.enabled = this.settings.shadows
+    this.resize(effectiveFov(view, this.settings))
+    const muzzle = () => new Vector3(0.22, -0.17, -0.67).applyQuaternion(this.camera.quaternion).add(this.camera.position)
+    let confirmed = false
     events.forEach((event, index) => {
       if (event.kind === kinds.shot && event.arg !== 0) {
         const shooter = view.players.find((p) => p.slot === event.slotA)
@@ -139,15 +159,48 @@ export class GameRenderer {
         const enemyHit = next?.slotA === event.slotA && next?.tickLo === event.tickLo &&
           (next.kind === kinds.hitBody || next.kind === kinds.hitHead)
         const from = own
-          ? new Vector3(0.22, -0.17, -0.67).applyQuaternion(this.camera.quaternion).add(this.camera.position)
-          : new Vector3(shooter.position[0], shooter.position[1] + 1.33, shooter.position[2])
-        this.effects.shot(from, event.position, now, own, !enemyHit)
-        if (own) this.shotAt = now
+          ? muzzle()
+          : new Vector3(...(event.source ?? shooter.position)).add(new Vector3(0, 1.33, 0))
+        const predicted = own && !spectate && now - this.predictedAt < 100
+        this.effects.shot(from, event.position, now, own, !enemyHit, !predicted)
+        if (own) {
+          confirmed = true
+          if (!predicted) this.shotAt = now
+          this.predictedAt = -Infinity
+        }
       }
       if (event.kind === kinds.hitBody || event.kind === kinds.hitHead) this.effects.hit(event.position, now)
     })
-    this.model.update(weapon, scoped, view, now, this.shotAt, this.reduced)
-    this.effects.update(now, this.model.muzzle(weapon), !scoped)
+    const local = view.local
+    const active = view.header.phase === layout.phase.live || view.header.phase === layout.phase.bombPlanted
+    const ammo = weapon === 1 ? local.magPistol : local.magPrimary
+    if (!confirmed && active && aim.fire && !spectate && player && player.hp > 0 && weapon > 0 &&
+        ammo > 0 && local.fireCd <= 1 && !local.reloadLeft && !local.switchLeft &&
+        !(view.view.interact && local.prevButtons & layout.buttons.use) &&
+        (!(local.prevButtons & layout.buttons.fire) || params.weapons[weapon]?.automatic) &&
+        this.predictedCounter !== local.shotCounter) {
+      this.predictedCounter = local.shotCounter
+      this.predictedAt = this.shotAt = now
+      const eye = this.camera.position.toArray()
+      const direction = new Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion)
+      const at = (distance: number): Vec3 => [
+        eye[0] + direction.x * distance, eye[1] + direction.y * distance, eye[2] + direction.z * distance,
+      ]
+      let far = 100
+      let near = 0
+      if (!los(eye, at(far))) {
+        for (let i = 0; i < 10; i++) {
+          const midpoint = (near + far) * 0.5
+          if (los(eye, at(midpoint))) near = midpoint
+          else far = midpoint
+        }
+      }
+      this.effects.shot(muzzle(), at(far), now, true, false)
+    }
+    if (!aim.fire) this.predictedCounter = undefined
+    const enemy = this.settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
+    this.model.update(weapon, scoped, view, aim, now, this.shotAt, this.reduced)
+    this.effects.update(now, this.model.muzzle(weapon), !scoped, echoes, enemy)
     this.renderer.autoClear = true
     this.renderer.render(this.scene, this.camera)
     this.renderer.clearDepth()

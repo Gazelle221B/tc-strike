@@ -5,7 +5,11 @@ export const defaultKeys = {
   crouch: 'ControlLeft', walk: 'ShiftLeft', reload: 'KeyR', use: 'KeyE',
   primary: 'Digit1', pistol: 'Digit2', blade: 'Digit3', buy: 'KeyB', autoBuy: 'KeyF',
   previous: 'KeyQ', scoreboard: 'Tab', menu: 'Escape', ready: 'Space', fullscreen: 'F11',
+  fire: 'Mouse0', scope: 'Mouse2',
 }
+
+export const hintIds = ['move', 'shoot', 'buy', 'walk', 'objective'] as const
+export type HintId = typeof hintIds[number]
 
 export interface Settings {
   sensitivity: number
@@ -22,13 +26,14 @@ export interface Settings {
   renderScale: number
   botDifficulty: 'easy' | 'normal' | 'hard'
   name: string
+  hintsDone: HintId[]
   keys: typeof defaultKeys
 }
 
 export const defaultSettings: Settings = {
   sensitivity: 2, scopeSensitivity: 1, invertY: false, fov: 74, volume: 0.8, effectsVolume: 1,
   crosshairColor: '#eef0f4', crosshairSize: 6, dynamicCrosshair: true, enemyColor: 'red',
-  shadows: true, renderScale: 1, botDifficulty: 'normal', name: 'Player', keys: defaultKeys,
+  shadows: true, renderScale: 1, botDifficulty: 'normal', name: 'Player', keys: defaultKeys, hintsDone: [],
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -47,13 +52,24 @@ function boolean(value: unknown, fallback: boolean): boolean {
 
 const keyCode = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|(?:Control|Shift|Alt|Meta)(?:Left|Right)|Arrow(?:Up|Down|Left|Right)|Numpad(?:[0-9]|Add|Subtract|Multiply|Divide|Decimal|Enter|Equal|Comma)|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|CapsLock|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|IntlBackslash|IntlRo|IntlYen|KanaMode|Convert|NonConvert)$/
 
+export function isBinding(code: string, action?: keyof Settings['keys']) {
+  return keyCode.test(code) || ((action === 'fire' || action === 'scope') && /^Mouse[0-4]$/.test(code))
+}
+
+export function keyLabel(code: string) {
+  if (code === 'Mouse0') return '左クリック'
+  if (code === 'Mouse2') return '右クリック'
+  if (code.startsWith('Mouse')) return 'マウス ' + (Number(code.at(-1)) + 1)
+  return code.replace(/^(?:Key|Digit)(?=.)/, '').replace(/Left$/, ' 左').replace(/Right$/, ' 右')
+}
+
 export function sanitizeSettings(value: unknown): Settings {
   const s = object(value)
   const keys = { ...defaultKeys }
   const storedKeys = object(s.keys)
   for (const action of Object.keys(keys) as (keyof typeof keys)[]) {
     const code = storedKeys[action]
-    if (action !== 'menu' && typeof code === 'string' && keyCode.test(code)) keys[action] = code
+    if (action !== 'menu' && typeof code === 'string' && isBinding(code, action)) keys[action] = code
   }
   const d = defaultSettings
   const name = typeof s.name === 'string' ? Array.from(s.name.trim()).slice(0, 16).join('') : ''
@@ -70,6 +86,7 @@ export function sanitizeSettings(value: unknown): Settings {
     shadows: boolean(s.shadows, d.shadows), renderScale: number(s.renderScale, 0.5, 1, d.renderScale),
     botDifficulty: s.botDifficulty === 'easy' || s.botDifficulty === 'hard' ? s.botDifficulty : d.botDifficulty,
     name: name || d.name, keys,
+    hintsDone: hintIds.filter((id) => Array.isArray(s.hintsDone) && s.hintsDone.includes(id)),
   }
 }
 

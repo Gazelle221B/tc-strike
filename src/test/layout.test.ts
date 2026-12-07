@@ -56,7 +56,11 @@ describe('WASM ABI', () => {
     using game = new Game(paramsJson, mapJson, 0x4d495354, 0)
     expect(game.set_solo(true)).toBe(true)
     expect(game.set_slot(0, layout.team.atk, 1, 1)).toBe(true)
-    for (const slot of [1, 2, 3]) expect(game.set_slot(slot, layout.team.def, 2, 1)).toBe(true)
+    // Idle human input keeps the stationary-target fixture independent of bot tactics.
+    for (const slot of [1, 2, 3]) {
+      expect(game.set_slot(slot, layout.team.def, 1, 1)).toBe(true)
+      expect(game.command(slot, 2, 0)).toBe(true)
+    }
     expect(game.command(0, 2, 0)).toBe(true)
     const read = () => {
       game.view(0, 1)

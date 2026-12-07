@@ -1,21 +1,21 @@
 .game, .game-canvas, .hud, .overlay { position: fixed; inset: 0; }
 .game-canvas { width: 100%; height: 100%; display: block; }
 .hud { pointer-events: none; font-variant-numeric: tabular-nums; }
-.hud-card, .hud-badge {
+.hud-card {
   background: var(--glass-2);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-1);
 }
-.hud-card { position: absolute; bottom: clamp(0.8rem, 3.5vw, 2rem); padding: var(--sp-2) var(--sp-4); }
+.hud-card { padding: var(--sp-2) var(--sp-4); }
+.hud-vitals, .hud-weapon { position: absolute; bottom: clamp(0.8rem, 3.5vw, 2rem); }
 .hud-vitals { left: clamp(0.8rem, 3.5vw, 2rem); display: flex; gap: var(--sp-4); }
 .hud-weapon { right: clamp(0.8rem, 3.5vw, 2rem); text-align: right; }
 .hud-card small { display: block; color: var(--text-dim); font-size: 0.75rem; }
 .hud-card strong { font-size: clamp(1.2rem, 4vw, 1.8rem); }
 .hud-card .low, .marker.head { color: var(--danger); }
 .hud-reserve { color: var(--text-dim); }
-.hud-badge { position: absolute; top: var(--sp-4); right: var(--sp-4); padding: var(--sp-1) var(--sp-3); }
-.hud-phase { position: absolute; top: var(--sp-4); left: 50%; transform: translateX(-50%); color: var(--text); text-shadow: 0 1px 3px #000; }
+
 .crosshair, .marker { position: absolute; top: 50%; left: 50%; }
 .crosshair i {
   position: absolute;
@@ -71,4 +71,131 @@
 .menu button.primary:hover { background: var(--accent-strong); }
 .menu button:disabled { opacity: 0.6; cursor: default; }
 .menu pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-dim); }
-.menu .feedback { margin: var(--sp-3) 0 0; color: var(--danger); }
+.menu .feedback { margin: var(--sp-3) 0; color: var(--danger); }
+.hud { --enemy-color: #e14b52; }
+.hud[data-enemy-color="yellow"] { --enemy-color: #ffd400; }
+.radar {
+  position: absolute;
+  top: var(--sp-4);
+  left: var(--sp-4);
+  width: min(180px, 24vw, 32vh);
+  aspect-ratio: 1;
+  padding: 5px;
+}
+.radar svg { width: 100%; height: 100%; display: block; border-radius: 7px; }
+.radar-floor { fill: #202630; }
+.radar-wall { fill: #4c5561; }
+.radar-site rect { fill: #73522244; stroke: var(--warn); stroke-width: 0.2; }
+.radar-site text { fill: #ffc36a; font-size: 3px; font-weight: 700; }
+.radar-friend { fill: var(--accent); }
+.radar-friendly-echo { fill: var(--accent); }
+.radar-echo { fill: none; stroke: var(--enemy-color); stroke-width: 0.48; }
+.radar-bomb { fill: #ffc36a; stroke: #322715; stroke-width: 0.25; }
+.radar-orientation { fill: #f8fffc; }
+.radar-self { fill: #f8fffc; stroke: #162427; stroke-width: 0.30; }
+.round-status {
+  position: absolute;
+  top: var(--sp-4);
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+.score, .team-score { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.score { padding-inline: clamp(7px, 2vw, 18px); gap: clamp(6px, 2vw, 20px); }
+.team-score small { letter-spacing: 0.07em; font-weight: 700; }
+.score strong { font-size: 1.2rem; }
+.score time, .bomb-status { font-size: 1.22rem; min-width: 2.7rem; line-height: 1; font-weight: 700; }
+.score .team-dots { display: flex; gap: 4px; }
+.team-dots i { width: 6px; height: 6px; border: 1px solid #87909c; border-radius: 50%; }
+.team-dots .alive { border-color: #bfc9d2; background: #e2ebf2; }
+.phase-label { display: block; margin-top: 3px; font-size: 0.78rem; font-weight: 700; text-shadow: 0 1px 4px #000, 0 1px 4px #000; }
+.hud .warn, .bomb-status { color: var(--warn); }
+.bomb-status.pulse { color: #fff4cf; filter: drop-shadow(0 0 8px #ffbc53); }
+.hud-top-right { position: absolute; right: var(--sp-4); top: var(--sp-4); display: grid; justify-items: end; gap: 8px; }
+.room { display: flex; align-items: center; gap: 7px; padding: 5px 10px; font-size: 0.75rem; }
+.room span, .room small { color: var(--text-dim); }
+.room strong { font-size: 0.8rem; }
+.kill-feed { display: grid; justify-items: end; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.kill-feed li { display: flex; align-items: center; gap: 5px; background: var(--glass-2); border: 1px solid var(--border);
+  border-radius: var(--r-sm); padding: 3px 7px; font-size: 0.75rem; }
+.kill-feed small { color: var(--text-dim); }
+.ally-text { color: var(--accent); }
+.enemy-text { color: var(--enemy-color); }
+.head-icon, .hud-vitals .low { color: var(--danger); }
+.damage-angle { position: absolute; top: 50%; left: 50%; width: 155px; fill: none; stroke: var(--danger); stroke-width: 5; }
+.damage-flash, .blast-flash { position: absolute; inset: 0; }
+.damage-flash { box-shadow: inset 0 0 12vmin 2vmin #dc30368a; }
+.blast-flash { background: white; }
+.scope { background: radial-gradient(circle closest-side, transparent 89%, #0b0e14 90%); }
+.scope-lines {
+  position: absolute; inset: 5% 0; margin: auto; width: min(90vh, 90vw); aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(transparent calc(50% - 1px), #060709 50%, transparent calc(50% + 1px)),
+    linear-gradient(90deg, transparent calc(50% - 1px), #060709 50%, transparent calc(50% + 1px));
+}
+.objective { position: absolute; left: 50%; top: calc(50% + 62px); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.objective svg { width: 29px; height: 29px; fill: none; stroke: var(--fill-3); stroke-width: 4; transform: rotate(-90deg); }
+.objective svg .objective-progress { stroke: var(--accent); }
+.hud-vitals div { display: grid; grid-template-columns: auto auto; align-items: center; gap: 0 4px; }
+.hud-vitals strong { grid-column: span 2; line-height: 1.15; }
+.hud-vitals svg { color: var(--text-dim); }
+.hud-center { position: absolute; bottom: clamp(0.8rem, 3.5vw, 2rem); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; text-align: center; }
+.hud-center .hud-card { font-size: 0.77rem; padding: 4px 9px; }
+.noise, .spectating { display: flex; align-items: center; gap: 6px; }
+.noise { color: var(--text-dim); letter-spacing: 0.11em; }
+.spectating strong { font-size: 0.85rem; color: #ffc36a; }
+.hint { white-space: nowrap; }
+.weapon-row { display: flex; align-items: start; justify-content: space-between; gap: 0.75rem; }
+.hud-weapon { text-align: left; }
+.hud-weapon .money { font-size: 0.9rem; }
+.money { color: var(--accent); }
+.weapon-slots { display: flex; justify-content: end; margin-top: 4px; gap: 5px; }
+.weapon-slots span { display: flex; align-items: center; gap: 3px; opacity: 0.7; }
+.weapon-slots .selected { opacity: 1; }
+.weapon-slots .selected small { color: var(--text); }
+.weapon-slots [data-empty="true"] { opacity: 0.45; }
+.weapon-slots small { font-size: 0.63rem; }
+kbd { display: inline-grid; place-items: center; padding: 0 4px; min-width: 19px; min-height: 19px;
+  border: 1px solid var(--border-strong); border-radius: 4px; background: var(--fill-1); font: 0.73rem/1.2 ui-monospace, monospace; }
+
+.start-menu { text-align: center; }
+.menu-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
+.menu-header h1 { margin: 0; }
+.menu-layer { background: #080a0e75; }
+.buy-menu, .scoreboard { width: min(100%, 34rem); }
+.buy-items { display: grid; gap: var(--sp-2); }
+.buy-items button { display: flex; align-items: center; gap: 10px; text-align: left; }
+.buy-items button small { margin-left: auto; color: var(--text-dim); }
+.scoreboard-layer { pointer-events: none; background: #080a0e48; }
+.scoreboard table { width: 100%; margin-top: var(--sp-3); border-collapse: collapse; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.scoreboard th, .scoreboard td { padding: 6px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.scoreboard th:first-child { text-align: left; }
+.scoreboard thead { color: var(--accent); }
+.scoreboard .local-player { background: var(--accent-tint); }
+.settings-menu { width: min(100%, 54rem); max-height: calc(100dvh - 2rem); overflow: auto; }
+.settings-columns { display: grid; grid-template-columns: 1.25fr 1fr; gap: var(--sp-4); }
+.settings-menu fieldset { min-width: 0; padding: 8px 12px 12px; margin: 0 0 8px; border: 1px solid var(--border); border-radius: 8px; }
+.settings-menu legend { padding-inline: 4px; color: var(--accent); font-weight: 650; }
+.settings-menu label, .setting-pair { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; font-size: 0.86rem; }
+.settings-menu label:last-child { margin-bottom: 0; }
+.setting-pair { justify-content: space-between; }
+.slider { justify-content: space-between; }
+.slider span { flex: 1; }
+.slider input { width: 35%; accent-color: var(--accent); }
+.slider output { text-align: right; width: 2.25rem; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.settings-menu input:not([type="range"]):not([type="checkbox"]), .settings-menu select {
+  max-width: 52%; color: var(--text); border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-solid); font: inherit;
+}
+.settings-menu .key-settings button { min-height: 26px; padding: 2px 8px; font-size: 0.77rem; }
+.settings-menu .key-settings button[aria-pressed="true"] { box-shadow: var(--ring); }
+.menu :focus-visible { outline: none; box-shadow: var(--ring); }
+@media (max-width: 680px) {
+  .settings-columns { grid-template-columns: 1fr; }
+  .score { padding-inline: 6px; }
+  .team-score { gap: 4px; }
+  .score .team-dots { gap: 2px; }
+  .team-dots i { width: 4px; height: 4px; }
+  .room { gap: 3px; padding-inline: 5px; }
+  .weapon-slots small { display: none; }
+  .hint { white-space: normal; max-width: 35vw; }
+}

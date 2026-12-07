@@ -73,6 +73,10 @@ impl Game {
         self.world.tick();
     }
 
+    pub fn fast_forward(&self) -> bool {
+        self.world.fast_forward
+    }
+
     pub fn view(&mut self, local_slot: u8, alpha: f32) {
         self.world.view(local_slot, alpha);
     }

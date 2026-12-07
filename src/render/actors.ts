@@ -3,6 +3,7 @@ import {
 } from 'three/webgpu'
 import type { Scene } from 'three/webgpu'
 import { layout } from '../game/layout'
+import type { Aim } from '../game/session'
 import type { GameView } from '../game/layout'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
@@ -36,11 +37,20 @@ export class Actors {
   private readonly models: Group[][]
   private readonly ally = new MeshStandardMaterial({ color: '#2dd4bf', emissive: '#2dd4bf', emissiveIntensity: 0.35, fog: false })
   private readonly enemy: MeshStandardMaterial
+  private readonly bomb = new Group()
+  private readonly led = new MeshStandardMaterial({ color: '#356453', emissive: '#8dfacf', emissiveIntensity: 0.2 })
   private readonly gun = new MeshStandardMaterial({ color: '#232a34', metalness: 0.2, roughness: 0.65, fog: false })
 
   constructor(scene: Scene, settings: Settings) {
     const color = settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
     this.enemy = new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, fog: false })
+    const caseMaterial = new MeshStandardMaterial({ color: '#282e36', roughness: 0.83 })
+    const straps = new MeshStandardMaterial({ color: '#777a7d', roughness: 0.76 })
+    part(this.bomb, caseMaterial, 0, 0.09, 0, 0.32, 0.18, 0.24)
+    for (const x of [-0.09, 0.09]) part(this.bomb, straps, x, 0.17, 0, 0.05, 0.045, 0.25)
+    part(this.bomb, this.led, 0.02, 0.19, -0.06, 0.065, 0.02, 0.04)
+    this.bomb.visible = false
+    scene.add(this.bomb)
     this.models = Array.from({ length: layout.maxSlots }, () => Array.from({ length: 4 }, (_, index) => {
       const def = (index & 2) !== 0
       const shape = crouchShapes[index & 1]
@@ -62,14 +72,21 @@ export class Actors {
         }
       }
       part(model, this.gun, 0.15, shape.headY - 0.37, -0.235, 0.09, 0.1, 0.37)
-      model.traverse((object) => { object.castShadow = settings.shadows })
+      model.traverse((object) => { object.castShadow = true })
       model.visible = false
       scene.add(model)
       return model
     }))
   }
 
-  update(view: GameView, cameraSlot: number) {
+  update(view: GameView, cameraSlot: number, settings: Settings, pulse: boolean) {
+    const color = settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
+    this.enemy.color.set(color)
+    this.enemy.emissive.set(color)
+    const { bombState, bombPosition } = view.header
+    this.bomb.visible = bombState === layout.bombState.dropped || bombState === layout.bombState.planted
+    if (this.bomb.visible) this.bomb.position.set(...bombPosition)
+    this.led.emissiveIntensity = pulse && bombState === layout.bombState.planted ? 2.8 : 0.18
     const local = view.players.find((p) => p.slot === view.header.localSlot)
     for (const variants of this.models) for (const model of variants) model.visible = false
     for (const player of view.players) {
@@ -95,6 +112,9 @@ export class ViewModel {
   private readonly tip = new Vector3()
   private lastWeapon = -1
   private switchedAt = 0
+  private lastFrame = 0
+  private swayX = 0
+  private swayY = 0
 
   constructor(scene: Scene) {
     const frame = new MeshStandardMaterial({ color: '#3c4858', metalness: 0.42, roughness: 0.58 })
@@ -116,7 +136,8 @@ export class ViewModel {
     scene.add(this.group)
   }
 
-  update(weapon: number, scoped: boolean, view: GameView, now: number, shotAt: number, reduced: boolean) {
+  update(weapon: number, scoped: boolean, view: GameView, aim: Aim,
+    now: number, shotAt: number, reduced: boolean) {
     if (weapon !== this.lastWeapon) {
       this.switchedAt = this.lastWeapon < 0 ? -Infinity : now
       this.lastWeapon = weapon
@@ -127,9 +148,15 @@ export class ViewModel {
     const kick = reduced ? 0 : 0.03 * Math.max(0, 1 - (now - shotAt) / 80)
     const bob = reduced ? 0 : 0.004 * Math.sin(now / 70) *
       Math.min(1, Math.hypot(view.local.velocity[0], view.local.velocity[2]))
-    const reload = reduced || view.local.reloadLeft === 0 ? 0 : 0.17
-    this.group.position.set(0.21, -0.2 + bob - switchDip * 0.18 - reload, -0.38 + kick)
-    this.group.rotation.set(-0.04 - switchDip * 0.25 - reload, 0, 0)
+    const reloadTime = (params.weapons[weapon]?.reloadSec ?? 0) * params.tickRate
+    const reload = reduced || view.local.reloadLeft === 0 || reloadTime === 0 ? 0 :
+      Math.sin(Math.PI * Math.min(1, view.local.reloadLeft / reloadTime)) * 0.17
+    const decay = Math.exp(-Math.max(0, now - this.lastFrame) / 65)
+    this.lastFrame = now
+    this.swayX = reduced ? 0 : this.swayX * decay + Math.max(-0.035, Math.min(0.035, aim.swayX * 0.0004))
+    this.swayY = reduced ? 0 : this.swayY * decay + Math.max(-0.035, Math.min(0.035, aim.swayY * 0.0004))
+    this.group.position.set(0.21 + this.swayX * 0.2, -0.2 + bob - switchDip * 0.18 - reload + this.swayY * 0.2, -0.38 + kick)
+    this.group.rotation.set(-0.04 - switchDip * 0.25 - reload + this.swayY, this.swayX, reload * 2.4)
     this.group.updateMatrix()
   }
 

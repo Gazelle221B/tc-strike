@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use serde::Serialize;
 
 use crate::{
+    bot::{self, BotMemory},
     combat::{self, Damage, History, HitPart, Pose, MAX_SLOTS},
     map::{Map, DE_MIST_JSON},
     math::{fnv1a32, fnv1a32_continue, hash32, Pcg32, Vec3},
@@ -20,7 +21,7 @@ const MAX_QUEUE: usize = 8;
 const REPEAT_TICKS: u8 = 8;
 const MAX_COMMANDS: usize = MAX_SLOTS * MAX_QUEUE;
 const MAX_EVENTS: usize = 1024;
-const ARMOR_ITEM: u8 = 10;
+pub(crate) const ARMOR_ITEM: u8 = 10;
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct InputState {
@@ -56,6 +57,14 @@ impl InputState {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct BotNoise {
+    pub team: Team,
+    pub position: Vec3,
+    pub radius: f32,
+    pub tick: u32,
+}
+
 pub struct World {
     pub params: Params,
     pub map: Map,
@@ -70,6 +79,8 @@ pub struct World {
     solo: bool,
     inputs: [InputState; MAX_SLOTS],
     commands: Vec<(u8, Command)>,
+    bots: [BotMemory; MAX_SLOTS],
+    bot_noises: VecDeque<BotNoise>,
     history: History,
     events: VecDeque<Event>,
     buy_start: Checkpoint,
@@ -118,6 +129,8 @@ impl World {
             solo: false,
             inputs: Default::default(),
             commands: Vec::new(),
+            bots: Default::default(),
+            bot_noises: VecDeque::new(),
             history: History::default(),
             events: VecDeque::new(),
             buy_start: Checkpoint {
@@ -261,6 +274,7 @@ impl World {
 
     fn reset_slot_input(&mut self, slot: u8) {
         self.inputs[usize::from(slot)] = InputState::default();
+        self.bots[usize::from(slot)] = BotMemory::default();
         self.commands.retain(|&(queued, _)| queued != slot);
     }
 
@@ -458,7 +472,24 @@ impl World {
     }
 
     fn publish(&mut self, event: Event) {
-        let level = self.noise_radius(event).clamp(0.0, 255.0) as u8;
+        let radius = self.noise_radius(event);
+        let level = radius.clamp(0.0, 255.0) as u8;
+        if radius > 0.0 && radius.is_finite() {
+            if let Some(Some(player)) = self.players.get(usize::from(event.slot_a)) {
+                // Shot carries the impact for tracers. Hearing starts at the shooter.
+                let position = if event.kind == EventKind::Shot {
+                    player.position
+                } else {
+                    wire::from_cm(event.pos_cm)
+                };
+                self.bot_noises.push_back(BotNoise {
+                    team: player.team,
+                    position,
+                    radius,
+                    tick: self.tick_count,
+                });
+            }
+        }
         if let Some(Some(player)) = self.players.get_mut(usize::from(event.slot_a)) {
             player.last_noise_level = player.last_noise_level.max(level);
         }
@@ -474,6 +505,10 @@ impl World {
 
     pub fn take_events(&mut self) -> Vec<u8> {
         self.drain_events().flat_map(Event::encode).collect()
+    }
+
+    pub(crate) fn bot_noises(&self) -> impl DoubleEndedIterator<Item = &BotNoise> {
+        self.bot_noises.iter()
     }
 
     pub fn noise_radius(&self, event: Event) -> f32 {
@@ -504,8 +539,32 @@ impl World {
             .each_ref()
             .map(|p| p.as_ref().is_some_and(PlayerState::alive));
 
-        // 2. Resolve one input per slot. Bot decisions will use this same entry point.
-        let inputs: [InputCmd; MAX_SLOTS] = std::array::from_fn(|i| self.input_for_tick(i));
+        // 2. Resolve one input per slot against the same pre-movement state.
+        self.bot_noises.retain(|noise| {
+            self.tick_count.wrapping_sub(noise.tick) <= u32::from(self.params.bots.perception_ticks)
+        });
+        let mut memories = std::mem::take(&mut self.bots);
+        let inputs: [InputCmd; MAX_SLOTS] = std::array::from_fn(|i| {
+            if self.players[i]
+                .as_ref()
+                .is_some_and(|p| p.kind == SlotKind::Bot && p.alive())
+            {
+                bot::think(self, i as u8, &mut memories[i])
+            } else {
+                self.input_for_tick(i)
+            }
+        });
+        for (i, memory) in memories.iter_mut().enumerate() {
+            if self.players[i]
+                .as_ref()
+                .is_some_and(|p| p.kind == SlotKind::Bot && p.alive())
+            {
+                for item in bot::purchases(self, i, memory).into_iter().flatten() {
+                    self.command(i as u8, 1, item);
+                }
+            }
+        }
+        self.bots = memories;
         // 3. Apply queued commands in arrival order.
         let mut pending = Vec::new();
         self.apply_commands(&mut pending);
@@ -527,6 +586,17 @@ impl World {
         }
         // 8. Evaluate outcomes and advance the round.
         self.advance_round();
+        self.fast_forward = self.solo
+            && self
+                .players
+                .iter()
+                .flatten()
+                .any(|p| p.kind == SlotKind::Human)
+            && !self
+                .players
+                .iter()
+                .flatten()
+                .any(|p| p.kind == SlotKind::Human && p.alive());
         // 9. Record final poses.
         self.record_poses();
     }
@@ -535,15 +605,7 @@ impl World {
         let Some(player) = self.players[i].as_ref().filter(|p| p.alive()) else {
             return InputCmd::default();
         };
-        match player.kind {
-            SlotKind::Human => self.inputs[i].consume(player.yaw, player.pitch, self.tick_count),
-            SlotKind::Bot => InputCmd {
-                yaw: player.yaw,
-                pitch: player.pitch,
-                view_tick: self.tick_count,
-                ..InputCmd::default()
-            },
-        }
+        self.inputs[i].consume(player.yaw, player.pitch, self.tick_count)
     }
 
     fn step_player(
@@ -739,7 +801,7 @@ impl World {
             .filter(|p| p.alive())
     }
 
-    fn can_plant(&self, slot: u8) -> bool {
+    pub(crate) fn can_plant(&self, slot: u8) -> bool {
         self.round.phase == Phase::Live
             && self.round.bomb.state == BombState::Carried
             && self.round.bomb.carrier == Some(slot)
@@ -748,7 +810,7 @@ impl World {
             })
     }
 
-    fn can_defuse(&self, slot: u8) -> bool {
+    pub(crate) fn can_defuse(&self, slot: u8) -> bool {
         self.round.phase == Phase::BombPlanted
             && self.round.bomb.state == BombState::Planted
             && self.alive(slot).is_some_and(|p| {
@@ -1036,6 +1098,8 @@ impl World {
             self.inputs[i].age = REPEAT_TICKS + 1;
         }
         self.history = History::default();
+        self.bots = Default::default();
+        self.bot_noises.clear();
         self.round.outcome = None;
         self.round.bomb = Bomb {
             position: self.map_center(),
@@ -1154,6 +1218,8 @@ impl World {
         };
         self.inputs = Default::default();
         self.commands.clear();
+        self.bots = Default::default();
+        self.bot_noises.clear();
         self.events.clear();
         self.view_len = 0;
         self.history = History::default();
@@ -1187,6 +1253,9 @@ impl World {
             &self.inputs,
             &self.history,
             &commands,
+            &self.bots,
+            &self.bot_noises,
+            self.fast_forward,
         );
         let bytes = serde_json::to_vec(&state).expect("simulation state serializes");
         fnv1a32_continue(
@@ -1349,7 +1418,11 @@ impl World {
             alive
                 .clone()
                 .find(|(_, p)| Some(p.team) == team)
-                .or_else(|| alive.into_iter().next())
+                .or_else(|| {
+                    (!self.solo || local.is_none())
+                        .then(|| alive.into_iter().next())
+                        .flatten()
+                })
                 .map_or(NONE, |(i, _)| i as u8)
         };
         let camera = if spectate == NONE {

@@ -34,9 +34,13 @@ export function buttonMask(keys: ReadonlySet<string>, mouse: ReadonlySet<number>
   for (const action of movement) {
     if (keys.has(bindings[action])) mask |= layout.buttons[action]
   }
-  if (mouse.has(0)) mask |= layout.buttons.fire
-  if (mouse.has(2)) mask |= layout.buttons.scope
+  if (pressed(bindings.fire, keys, mouse)) mask |= layout.buttons.fire
+  if (pressed(bindings.scope, keys, mouse)) mask |= layout.buttons.scope
   return mask
+}
+
+function pressed(binding: string, keys: ReadonlySet<string>, mouse: ReadonlySet<number>) {
+  return binding.startsWith('Mouse') ? mouse.has(Number(binding.slice(5))) : keys.has(binding)
 }
 
 interface InputCmd {
@@ -78,7 +82,9 @@ export class Input {
   private selection: number = layout.weaponSelection.none
   private previous: number = layout.weaponSelection.pistol
   private weapon: number = layout.weaponSelection.pistol
-  private autoBuy = false
+  get firing() { return pressed(this.settings.keys.fire, this.keys, this.mouse) }
+  get mouseSway() { return this.sway }
+  private readonly sway = { x: 0, y: 0 }
   scoped = false
 
   get locked() { return document.pointerLockElement === this.canvas }
@@ -88,9 +94,8 @@ export class Input {
   }
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly settings: Settings,
-    onLock: (locked: boolean) => void) {
+    onLock: (locked: boolean) => void, private readonly routeKey: (event: KeyboardEvent) => boolean) {
     const { signal } = this.listeners
-    const keys = settings.keys
     document.addEventListener('pointerlockchange', () => {
       if (!this.locked) this.clear()
       onLock(this.locked)
@@ -101,6 +106,8 @@ export class Input {
       const next = mouseAngles(this.yaw, this.pitch, e.movementX, e.movementY, settings, this.scoped)
       this.yaw = next.yaw
       this.pitch = next.pitch
+      this.sway.x += e.movementX
+      this.sway.y += e.movementY
     }, { signal })
     document.addEventListener('mousedown', (e) => {
       if (this.locked) this.mouse.add(e.button)
@@ -108,7 +115,9 @@ export class Input {
     document.addEventListener('mouseup', (e) => this.mouse.delete(e.button), { signal })
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal })
     document.addEventListener('keydown', (e) => {
-      if (!this.locked || e.code === keys.menu) return
+      if (this.routeKey(e) || !this.locked) return
+      const keys = settings.keys
+      if (e.code === keys.menu) return
       if (e.code === keys.fullscreen && keys.fullscreen === 'F11') return
       if (Object.values(keys).includes(e.code)) e.preventDefault()
       this.keys.add(e.code)
@@ -117,7 +126,6 @@ export class Input {
       if (e.code === keys.pistol) this.selection = layout.weaponSelection.pistol
       if (e.code === keys.blade) this.selection = layout.weaponSelection.blade
       if (e.code === keys.previous) this.selection = this.previous
-      if (e.code === keys.autoBuy) this.autoBuy = true
       if (e.code === keys.fullscreen) {
         void (document.fullscreenElement ? document.exitFullscreen() :
           document.documentElement.requestFullscreen()).catch(() => {})
@@ -135,10 +143,10 @@ export class Input {
     }
   }
 
-  takeAutoBuy() {
-    const requested = this.autoBuy
-    this.autoBuy = false
-    return requested
+  setAim(yaw: number, pitch: number) {
+    this.yaw = yaw
+    this.pitch = pitch
+    this.clear()
   }
 
   sample(seq: number, viewTick: number, bytes: Uint8Array) {
@@ -153,7 +161,7 @@ export class Input {
     this.keys.clear()
     this.mouse.clear()
     this.selection = layout.weaponSelection.none
-    this.autoBuy = false
+    this.sway.x = this.sway.y = 0
   }
 
   dispose() {

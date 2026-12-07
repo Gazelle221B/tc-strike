@@ -105,4 +105,4 @@ export function decodeEvents(bytes: Uint8Array) {
 }
 
 export type GameView = ReturnType<typeof decodeView>
-export type GameEvent = ReturnType<typeof decodeEvents>[number]
+export type GameEvent = ReturnType<typeof decodeEvents>[number] & { source?: Vec3 }

@@ -19,13 +19,15 @@ describe('settings', () => {
       sensitivity: -1, scopeSensitivity: 8, fov: 100, invertY: true, volume: -0.5,
       effectsVolume: 1.2, crosshairColor: '#ffffff', crosshairSize: 22, dynamicCrosshair: false,
       enemyColor: 'yellow', shadows: false, renderScale: 0.1, botDifficulty: 'hard',
-      name: '  123456789012345🎯Z  ', keys: { forward: 'ArrowUp', left: 'IntlYen', menu: 'KeyP' },
+      hintsDone: ['walk', 'move', 'walk', 'invalid', 5],
+      name: '  123456789012345🎯Z  ', keys: { forward: 'ArrowUp', left: 'IntlYen', menu: 'KeyP', fire: 'KeyV', scope: 'Mouse1' },
     })
     expect(value).toEqual({
       sensitivity: 0.1, scopeSensitivity: 2, fov: 90, invertY: true, volume: 0,
       effectsVolume: 1, crosshairColor: '#ffffff', crosshairSize: 16, dynamicCrosshair: false,
       enemyColor: 'yellow', shadows: false, renderScale: 0.5, botDifficulty: 'hard',
-      name: '123456789012345🎯', keys: { ...defaultSettings.keys, forward: 'ArrowUp', left: 'IntlYen' },
+      hintsDone: ['move', 'walk'],
+      name: '123456789012345🎯', keys: { ...defaultSettings.keys, forward: 'ArrowUp', left: 'IntlYen', fire: 'KeyV', scope: 'Mouse1' },
     })
     expect(loadSettings({ getItem: (key) => {
       expect(key).toBe(SETTINGS_KEY)

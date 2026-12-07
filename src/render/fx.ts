@@ -1,9 +1,10 @@
 import {
   AdditiveBlending, BoxGeometry, CanvasTexture, Color, InstancedMesh, Mesh, MeshBasicMaterial,
-  Object3D, PointLight, Quaternion, RingGeometry, Sprite, SpriteMaterial, Vector3,
+  Object3D, PointLight, Quaternion, RingGeometry, SphereGeometry, Sprite, SpriteMaterial, Vector3,
 } from 'three/webgpu'
 import type { Scene } from 'three/webgpu'
 import { mapData } from '../game/sim'
+import type { Echo } from '../game/session'
 import type { Vec3 } from '../game/layout'
 
 const vertical = new Vector3(0, 1, 0)
@@ -65,6 +66,12 @@ export class Effects {
   private burstIndex = 0
   private flashAt = -Infinity
   private readonly enemy: Color
+  private readonly echoes: Mesh<RingGeometry, MeshBasicMaterial>[]
+  private readonly explosion = new Mesh(new SphereGeometry(1, 24, 16),
+    new MeshBasicMaterial({ color: '#fff', transparent: true, depthWrite: false, fog: false }))
+  private readonly remoteFlashes: { sprite: Sprite; at: number }[]
+  private remoteIndex = 0
+  private explosionAt = -Infinity
 
   constructor(scene: Scene, viewScene: Scene, enemyColor: string, private readonly reduced: boolean) {
     this.enemy = new Color(enemyColor)
@@ -78,20 +85,51 @@ export class Effects {
       scene.add(mesh)
       return mesh
     })
+    const echoRing = new RingGeometry(0.91, 1, 40)
+    this.echoes = Array.from({ length: 64 }, () => {
+      const mesh = new Mesh(echoRing, new MeshBasicMaterial({
+        color: this.enemy, depthTest: false, depthWrite: false, transparent: true, fog: false,
+      }))
+      mesh.rotation.x = -Math.PI / 2
+      mesh.renderOrder = 10
+      mesh.visible = false
+      scene.add(mesh)
+      return mesh
+    })
+    this.explosion.visible = false
+    scene.add(this.explosion)
+    this.remoteFlashes = Array.from({ length: 12 }, () => {
+      const sprite = new Sprite(this.flash.material)
+      sprite.scale.setScalar(0.51)
+      sprite.visible = false
+      scene.add(sprite)
+      return { sprite, at: -Infinity }
+    })
     this.flash.scale.setScalar(0.2)
     this.flash.visible = false
     viewScene.add(this.flash, this.light)
   }
 
-  shot(from: Vector3, position: Vec3, now: number, local: boolean, worldHit: boolean) {
+  shot(from: Vector3, position: Vec3, now: number, local: boolean, worldHit: boolean, trail = true) {
     const to = new Vector3(...position)
-    this.traces[this.traceIndex++ % tracerCount] = { from, to, time: now }
+    if (trail) this.traces[this.traceIndex++ % tracerCount] = { from, to, time: now }
     const surface = worldHit ? surfaceNormal(position) : undefined
     if (surface) {
       this.impacts[this.impactIndex++ % decalCount] = { position: to, surface, time: now }
       this.burst(to, now, new Color('#ffd49b'))
     }
-    if (local) this.flashAt = now
+    if (local) {
+      if (trail) this.flashAt = now
+    } else {
+      const flash = this.remoteFlashes[this.remoteIndex++ % this.remoteFlashes.length]
+      flash.sprite.position.copy(from)
+      flash.at = now
+    }
+  }
+
+  explode(position: Vec3, now: number) {
+    this.explosionAt = now
+    this.explosion.position.set(...position)
   }
 
   hit(position: Vec3, now: number) {
@@ -102,7 +140,27 @@ export class Effects {
     this.bursts[this.burstIndex++ % tracerCount] = { position, time, color }
   }
 
-  update(now: number, muzzle: Vector3, showFlash: boolean) {
+  update(now: number, muzzle: Vector3, showFlash: boolean, echoes: Echo[], enemyColor: string) {
+    this.enemy.set(enemyColor)
+    let ring = 0
+    for (const echo of echoes) {
+      if (!echo.enemy || ring === this.echoes.length) continue
+      const mesh = this.echoes[ring++]
+      const progress = Math.max(0, Math.min(1, (now - echo.at) / 900))
+      mesh.position.set(echo.position[0], 0.016, echo.position[2])
+      mesh.scale.setScalar(this.reduced ? 0.8 : Math.max(0.03, progress * 1.2))
+      mesh.material.color.copy(this.enemy)
+      mesh.material.opacity = this.reduced ? 0.75 : 0.9 * (1 - progress)
+      mesh.visible = true
+    }
+    for (; ring < this.echoes.length; ring++) this.echoes[ring].visible = false
+    const blast = (now - this.explosionAt) / 480
+    this.explosion.visible = blast < 1
+    if (this.explosion.visible) {
+      this.explosion.scale.setScalar(this.reduced ? 2.6 : 0.12 + 13 * blast)
+      this.explosion.material.opacity = this.reduced ? 0.5 : 0.94 * (1 - blast)
+    }
+    for (const flash of this.remoteFlashes) flash.sprite.visible = now - flash.at < 50
     let lines = 0
     for (const trace of this.traces) {
       if (!trace || now - trace.time >= tracerLife) continue
