@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+src/game/pkg/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+*.log
+test-results/
+playwright-report/
+shots/
