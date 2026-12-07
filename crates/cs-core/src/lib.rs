@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(target_arch = "wasm32")]
+pub mod api;
 pub mod combat;
 pub mod map;
 pub mod math;

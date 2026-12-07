@@ -1,0 +1,46 @@
+import paramsJson from '../../crates/cs-core/params/default.json?raw'
+import mapJson from '../../crates/cs-core/maps/de_mist.json?raw'
+import { decodeView } from './layout'
+import type { Vec3 } from './layout'
+import init, { Game } from './pkg/cs_core.js'
+
+export interface MapData {
+  displayName: string
+  bounds: [number, number, number, number]
+  solids: { id: string; min: Vec3; max: Vec3 }[]
+  sites: { id: string; bounds: [number, number, number, number] }[]
+}
+
+interface ParamsData {
+  tickRate: number
+  move: { height: number; crouchHeight: number }
+  combat: { headRadius: number; headOffset: number; bodyRadius: number; bodyTopOffset: number }
+  view: { kickScale: number }
+  weapons: { name: string; scope?: { fovDeg: number } | null }[]
+}
+
+export const mapData: MapData = JSON.parse(mapJson)
+export const params: ParamsData = JSON.parse(paramsJson)
+
+export class LocalSim {
+  private cachedView?: DataView
+
+  static async create(seed: number) {
+    const { memory } = await init()
+    return new LocalSim(new Game(paramsJson, mapJson, seed, 0), memory)
+  }
+
+  private constructor(readonly game: Game, private readonly memory: WebAssembly.Memory) {}
+
+  readView(slot: number, alpha: number) {
+    this.game.view(slot, alpha)
+    const buffer = this.memory.buffer
+    const ptr = this.game.view_ptr()
+    const len = this.game.view_len()
+    if (this.cachedView?.buffer !== buffer || this.cachedView.byteOffset !== ptr ||
+        this.cachedView.byteLength !== len) {
+      this.cachedView = new DataView(buffer, ptr, len)
+    }
+    return decodeView(this.cachedView)
+  }
+}

@@ -1,0 +1,74 @@
+.game, .game-canvas, .hud, .overlay { position: fixed; inset: 0; }
+.game-canvas { width: 100%; height: 100%; display: block; }
+.hud { pointer-events: none; font-variant-numeric: tabular-nums; }
+.hud-card, .hud-badge {
+  background: var(--glass-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+}
+.hud-card { position: absolute; bottom: clamp(0.8rem, 3.5vw, 2rem); padding: var(--sp-2) var(--sp-4); }
+.hud-vitals { left: clamp(0.8rem, 3.5vw, 2rem); display: flex; gap: var(--sp-4); }
+.hud-weapon { right: clamp(0.8rem, 3.5vw, 2rem); text-align: right; }
+.hud-card small { display: block; color: var(--text-dim); font-size: 0.75rem; }
+.hud-card strong { font-size: clamp(1.2rem, 4vw, 1.8rem); }
+.hud-card .low, .marker.head { color: var(--danger); }
+.hud-reserve { color: var(--text-dim); }
+.hud-badge { position: absolute; top: var(--sp-4); right: var(--sp-4); padding: var(--sp-1) var(--sp-3); }
+.hud-phase { position: absolute; top: var(--sp-4); left: 50%; transform: translateX(-50%); color: var(--text); text-shadow: 0 1px 3px #000; }
+.crosshair, .marker { position: absolute; top: 50%; left: 50%; }
+.crosshair i {
+  position: absolute;
+  width: var(--size);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--cross);
+  box-shadow: 0 0 2px 1px #111a;
+}
+.crosshair i:nth-child(1) { transform: translate(var(--gap), -50%); }
+.crosshair i:nth-child(2) { transform: translate(calc(-1 * (var(--gap) + var(--size))), -50%); }
+.crosshair i:nth-child(3) { transform: rotate(90deg) translate(var(--gap), 50%); transform-origin: left center; }
+.crosshair i:nth-child(4) { transform: rotate(-90deg) translate(var(--gap), -50%); transform-origin: left center; }
+.scope {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle closest-side, transparent 90%, #0b0e14 91%);
+}
+.marker { width: 28px; height: 28px; transform: translate(-50%, -50%); overflow: visible; filter: drop-shadow(0 1px 1px #000); }
+.marker.head { width: 36px; height: 36px; }
+
+.overlay {
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+  background: var(--scrim);
+  overflow: auto;
+}
+.menu {
+  width: min(100%, 26rem);
+  padding: clamp(1.1rem, 4vw, 2rem);
+  border-radius: var(--r-xl);
+  border: 1px solid var(--border-strong);
+  background: var(--glass-1);
+  backdrop-filter: blur(var(--blur));
+  box-shadow: var(--shadow-3);
+}
+.menu h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); line-height: 1.1; margin: 0 0 var(--sp-4); }
+.menu p { margin: 0 0 var(--sp-4); color: var(--text-dim); }
+.menu .error-code { color: var(--danger); font: 0.85rem/1.5 ui-monospace, monospace; margin-bottom: var(--sp-2); }
+.menu .actions { display: grid; gap: var(--sp-2); }
+.menu button {
+  min-height: 44px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  background: var(--fill-1);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+}
+.menu button:hover { background: var(--fill-2); }
+.menu button.primary { background: var(--accent); color: var(--accent-contrast); font-weight: 650; border-color: var(--accent); }
+.menu button.primary:hover { background: var(--accent-strong); }
+.menu button:disabled { opacity: 0.6; cursor: default; }
+.menu pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-dim); }
+.menu .feedback { margin: var(--sp-3) 0 0; color: var(--danger); }

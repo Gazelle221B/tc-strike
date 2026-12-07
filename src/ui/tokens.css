@@ -1,0 +1,54 @@
+:root {
+  color-scheme: dark;
+  --bg: #12151b;
+  --text: #eef0f4;
+  --text-dim: #a7adba;
+  --text-faint: #7a8090;
+  --accent: #2dd4bf;
+  --accent-strong: #22b8a5;
+  --accent-contrast: #04201d;
+  --success: #17b880;
+  --danger: #f87171;
+  --warn: #d99a2b;
+  --glass-1: rgba(22, 25, 33, 0.72);
+  --glass-2: rgba(22, 25, 33, 0.88);
+  --surface-solid: #181b23;
+  --fill-1: rgba(255,255,255,0.06);
+  --fill-2: rgba(255,255,255,0.1);
+  --fill-3: rgba(255,255,255,0.15);
+  --border: rgba(255,255,255,0.12);
+  --border-strong: rgba(255,255,255,0.22);
+  --scrim: rgba(8,10,14,0.72);
+  --accent-tint: rgba(45,212,191,0.16);
+  --accent-tint-strong: rgba(45,212,191,0.24);
+  --accent-line: rgba(45,212,191,0.5);
+  --danger-tint: rgba(248,113,113,0.16);
+  --success-tint: rgba(23,184,128,0.2);
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --shadow-1: 0 2px 8px rgba(0,0,0,0.22);
+  --shadow-2: 0 8px 24px rgba(0,0,0,0.28);
+  --shadow-3: 0 16px 48px rgba(0,0,0,0.38);
+  --ring: 0 0 0 3px rgba(45,212,191,0.4);
+  --blur: 16px;
+  font: 16px/1.5 "Segoe UI", "Yu Gothic UI", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; }
+button:focus-visible { outline: none; box-shadow: var(--ring); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
