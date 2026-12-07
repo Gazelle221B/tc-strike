@@ -68,6 +68,12 @@ impl Game {
         }
     }
 
+    pub fn flush_buy_commands(&mut self) {
+        if let Role::Host(world) = &mut self.role {
+            world.flush_buy_commands();
+        }
+    }
+
     pub fn take_events(&mut self) -> Vec<u8> {
         match &mut self.role {
             Role::Host(world) => world.take_events(),
@@ -120,6 +126,13 @@ impl Game {
         match &mut self.role {
             Role::Host(_) => Vec::new(),
             Role::Client(replica) => replica.local_input(cmd16),
+        }
+    }
+
+    pub fn take_predicted_shots(&mut self) -> Vec<f32> {
+        match &mut self.role {
+            Role::Host(_) => Vec::new(),
+            Role::Client(replica) => replica.take_predicted_shots(),
         }
     }
 

@@ -32,10 +32,17 @@
 .scope {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle closest-side, transparent 90%, #0b0e14 91%);
+  background: radial-gradient(circle closest-side, transparent 89%, #0b0e14 90%);
 }
 .marker { width: 28px; height: 28px; transform: translate(-50%, -50%); overflow: visible; filter: drop-shadow(0 1px 1px #000); }
 .marker.head { width: 36px; height: 36px; }
+@media (prefers-reduced-motion: no-preference) {
+  .marker.kill { animation: kill-pop 160ms ease-out; }
+}
+@keyframes kill-pop {
+  from { transform: translate(-50%, -50%) scale(1.24); }
+  to { transform: translate(-50%, -50%) scale(1); }
+}
 
 .overlay {
   display: grid;
@@ -72,8 +79,6 @@
 .menu button:disabled { opacity: 0.6; cursor: default; }
 .menu pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-dim); }
 .menu .feedback { margin: var(--sp-3) 0; color: var(--danger); }
-.hud { --enemy-color: #e14b52; }
-.hud[data-enemy-color="yellow"] { --enemy-color: #ffd400; }
 .radar {
   position: absolute;
   top: var(--sp-4);
@@ -89,7 +94,7 @@
 .radar-site text { fill: #ffc36a; font-size: 3px; font-weight: 700; }
 .radar-friend { fill: var(--accent); }
 .radar-friendly-echo { fill: var(--accent); }
-.radar-echo { fill: none; stroke: var(--enemy-color); stroke-width: 0.48; }
+.radar-echo { fill: none; stroke: var(--enemy-color); stroke-width: 0.9; }
 .radar-bomb { fill: #ffc36a; stroke: #322715; stroke-width: 0.25; }
 .radar-orientation { fill: #f8fffc; }
 .radar-self { fill: #f8fffc; stroke: #162427; stroke-width: 0.30; }
@@ -143,7 +148,6 @@
 .damage-flash, .blast-flash { position: absolute; inset: 0; }
 .damage-flash { box-shadow: inset 0 0 12vmin 2vmin #dc30368a; }
 .blast-flash { background: white; }
-.scope { background: radial-gradient(circle closest-side, transparent 89%, #0b0e14 90%); }
 .scope-lines {
   position: absolute; inset: 5% 0; margin: auto; width: min(90vh, 90vw); aspect-ratio: 1;
   border-radius: 50%;
@@ -180,6 +184,7 @@ kbd { display: inline-grid; place-items: center; padding: 0 4px; min-width: 19px
 .menu-header h1 { margin: 0; }
 .menu-layer { background: #080a0e75; }
 .buy-menu, .scoreboard { width: min(100%, 34rem); }
+.scoreboard { background: var(--glass-2); backdrop-filter: none; }
 .buy-items { display: grid; gap: var(--sp-2); }
 .buy-items button { display: flex; align-items: center; gap: 10px; text-align: left; }
 .buy-items button small { margin-left: auto; color: var(--text-dim); }

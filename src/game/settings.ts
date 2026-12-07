@@ -30,6 +30,10 @@ export interface Settings {
   keys: typeof defaultKeys
 }
 
+export function enemyHex(settings: Settings) {
+  return settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
+}
+
 export const defaultSettings: Settings = {
   sensitivity: 2, scopeSensitivity: 1, invertY: false, fov: 74, volume: 0.8, effectsVolume: 1,
   crosshairColor: '#eef0f4', crosshairSize: 6, dynamicCrosshair: true, enemyColor: 'red',

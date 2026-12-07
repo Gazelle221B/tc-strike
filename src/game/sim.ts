@@ -19,7 +19,7 @@ interface ParamsData {
   economy: { armorPrice: number }
   round: { firstBuySec: number; buySec: number }
   noise: { footstepRadius: number; landRadius: number; reloadRadius: number; interactRadius: number }
-  weapons: { name: string; price: number; automatic: boolean; noiseRadius: number; reloadSec: number; scope?: { fovDeg: number } | null }[]
+  weapons: { name: string; price: number; noiseRadius: number; reloadSec: number; scope?: { fovDeg: number } | null }[]
 }
 
 export const mapData: MapData = JSON.parse(mapJson)

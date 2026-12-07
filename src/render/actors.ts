@@ -5,6 +5,7 @@ import type { Scene } from 'three/webgpu'
 import { layout } from '../game/layout'
 import type { Aim } from '../game/session'
 import type { GameView } from '../game/layout'
+import { enemyHex } from '../game/settings'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
 import { decodeAngles } from '../game/input'
@@ -42,7 +43,7 @@ export class Actors {
   private readonly gun = new MeshStandardMaterial({ color: '#232a34', metalness: 0.2, roughness: 0.65, fog: false })
 
   constructor(scene: Scene, settings: Settings) {
-    const color = settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
+    const color = enemyHex(settings)
     this.enemy = new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, fog: false })
     const caseMaterial = new MeshStandardMaterial({ color: '#282e36', roughness: 0.83 })
     const straps = new MeshStandardMaterial({ color: '#777a7d', roughness: 0.76 })
@@ -80,7 +81,7 @@ export class Actors {
   }
 
   update(view: GameView, cameraSlot: number, settings: Settings, pulse: boolean) {
-    const color = settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
+    const color = enemyHex(settings)
     this.enemy.color.set(color)
     this.enemy.emissive.set(color)
     const { bombState, bombPosition } = view.header

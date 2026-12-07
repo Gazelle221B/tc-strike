@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buttonMask, decodeAngles, encodeInput, lockPointer, mouseAngles, quantizePitch, quantizeYaw } from '../game/input'
+import { buttonMask, decodeAngles, encodeInput, Input, lockPointer, mouseAngles, quantizePitch, quantizeYaw } from '../game/input'
 import { layout } from '../game/layout'
 import { defaultSettings } from '../game/settings'
 
@@ -49,6 +49,31 @@ describe('input conversion', () => {
       255, 255, 255, 255,
       255, 255, 255, 255, 255, 7, 255, 255, 1, 128, 3, 0, 120, 86, 52, 18,
     ])
+  })
+
+  it('keeps a held movement key when resetting the round aim', () => {
+    const canvas = new EventTarget() as HTMLCanvasElement
+    const document: EventTarget & { pointerLockElement: Element | null } =
+      Object.assign(new EventTarget(), { pointerLockElement: canvas })
+    vi.stubGlobal('document', document)
+    vi.stubGlobal('window', new EventTarget())
+    const input = new Input(canvas, defaultSettings, () => {}, () => false)
+    try {
+      document.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyW' }))
+      input.setAim(Math.PI, 0, true)
+      const bytes = new Uint8Array(layout.input.size)
+      const sample = new DataView(bytes.buffer)
+      input.sample(1, 0, bytes)
+      expect(sample.getUint16(layout.input.buttons, true)).toBe(layout.buttons.forward)
+      expect(sample.getUint16(layout.input.yaw, true)).toBe(32768)
+      document.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyW' }))
+      input.sample(2, 0, bytes)
+      expect(sample.getUint16(layout.input.buttons, true)).toBe(0)
+    } finally {
+      document.pointerLockElement = null
+      input.dispose()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('retries pointer lock without unadjusted movement after rejection', async () => {

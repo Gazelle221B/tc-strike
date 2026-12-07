@@ -82,7 +82,6 @@ export class Input {
   private selection: number = layout.weaponSelection.none
   private previous: number = layout.weaponSelection.pistol
   private weapon: number = layout.weaponSelection.pistol
-  get firing() { return pressed(this.settings.keys.fire, this.keys, this.mouse) }
   get mouseSway() { return this.sway }
   private readonly sway = { x: 0, y: 0 }
   scoped = false
@@ -138,10 +137,11 @@ export class Input {
     }
   }
 
-  setAim(yaw: number, pitch: number) {
+  setAim(yaw: number, pitch: number, keepButtons = false) {
+    if (!keepButtons) this.clear()
     this.yaw = yaw
     this.pitch = pitch
-    this.clear()
+    this.sway.x = this.sway.y = 0
   }
 
   sample(seq: number, viewTick: number, bytes: Uint8Array) {

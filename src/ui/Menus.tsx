@@ -26,8 +26,8 @@ function RoomControls({ room, join }: { room: RoomInfo; join: (code: string) => 
   </div>
 }
 
-export function StartMenu({ pending, error, start, room, join }: {
-  pending: boolean; error: string; start: () => void; room: RoomInfo; join: (code: string) => void
+export function StartMenu({ pending, error, start, room, join, openBuy }: {
+  pending: boolean; error: string; start: () => void; room: RoomInfo; join: (code: string) => void; openBuy?: () => void
 }) {
   return (
     <div class="overlay">
@@ -38,6 +38,7 @@ export function StartMenu({ pending, error, start, room, join }: {
           <button type="button" class="primary" disabled={pending} onClick={start}>
             クリックで開始
           </button>
+          {openBuy && <button type="button" onClick={openBuy}>購入メニュー</button>}
         </div>
         {error && <p class="feedback" role="status">{error}</p>}
         <RoomControls room={room} join={join} />
@@ -51,11 +52,12 @@ const purchaseItems = [
   ...params.weapons.slice(2).map((weapon, index) => ({ code: index + 2, id: index + 2, ...weapon })),
 ]
 
-export function BuyMenu({ view, settings, buy, autoBuy, close, status }: {
+export function BuyMenu({ view, settings, buy, autoBuy, close, status, locked }: {
   view: GameView; settings: Settings; buy: (item: number) => void; autoBuy: () => void; close: () => void; status: string
+  locked: boolean
 }) {
   const recommended = useRef<HTMLButtonElement>(null)
-  useEffect(() => recommended.current?.focus(), [])
+  useEffect(() => { if (!locked) recommended.current?.focus() }, [locked])
   return <div class="overlay menu-layer">
     <section class="menu buy-menu" role="dialog" aria-modal="true" aria-label="購入メニュー">
       <header class="menu-header"><h1>購入</h1><strong class="money">${view.local.money.toLocaleString('en-US')}</strong></header>
@@ -68,7 +70,7 @@ export function BuyMenu({ view, settings, buy, autoBuy, close, status }: {
       <p class="feedback" role="status" aria-live="polite">{status}</p>
       <div class="actions">
         <button ref={recommended} type="button" class="primary" onClick={autoBuy}><kbd>{keyLabel(settings.keys.autoBuy)}</kbd> おすすめ購入</button>
-        <button type="button" onClick={close}>閉じる</button>
+        <button type="button" onClick={close}><kbd>{keyLabel(settings.keys.buy)}</kbd> 閉じる</button>
       </div>
     </section>
   </div>

@@ -2,7 +2,7 @@ import {
   AdditiveBlending, BoxGeometry, CanvasTexture, Color, InstancedMesh, Mesh, MeshBasicMaterial,
   Object3D, PointLight, Quaternion, RingGeometry, SphereGeometry, Sprite, SpriteMaterial, Vector3,
 } from 'three/webgpu'
-import type { Scene } from 'three/webgpu'
+import type { PerspectiveCamera, Scene } from 'three/webgpu'
 import { mapData } from '../game/sim'
 import type { Echo } from '../game/session'
 import type { Vec3 } from '../game/layout'
@@ -85,10 +85,10 @@ export class Effects {
       scene.add(mesh)
       return mesh
     })
-    const echoRing = new RingGeometry(0.91, 1, 40)
+    const echoRing = new RingGeometry(0.86, 1, 40)
     this.echoes = Array.from({ length: 64 }, () => {
       const mesh = new Mesh(echoRing, new MeshBasicMaterial({
-        color: this.enemy, depthTest: false, depthWrite: false, transparent: true, fog: false,
+        color: this.enemy, depthWrite: false, transparent: true, fog: false,
       }))
       mesh.rotation.x = -Math.PI / 2
       mesh.renderOrder = 10
@@ -110,7 +110,7 @@ export class Effects {
     viewScene.add(this.flash, this.light)
   }
 
-  shot(from: Vector3, position: Vec3, now: number, local: boolean, worldHit: boolean, trail = true) {
+  shot(from: Vector3, position: Vec3, now: number, local: boolean, worldHit: boolean, trail = true, flash = trail) {
     const to = new Vector3(...position)
     if (trail) this.traces[this.traceIndex++ % tracerCount] = { from, to, time: now }
     const surface = worldHit ? surfaceNormal(position) : undefined
@@ -119,7 +119,7 @@ export class Effects {
       this.burst(to, now, new Color('#ffd49b'))
     }
     if (local) {
-      if (trail) this.flashAt = now
+      if (flash) this.flashAt = now
     } else {
       const flash = this.remoteFlashes[this.remoteIndex++ % this.remoteFlashes.length]
       flash.sprite.position.copy(from)
@@ -140,15 +140,33 @@ export class Effects {
     this.bursts[this.burstIndex++ % tracerCount] = { position, time, color }
   }
 
-  update(now: number, muzzle: Vector3, showFlash: boolean, echoes: Echo[], enemyColor: string) {
+  update(now: number, muzzle: Vector3, showFlash: boolean, echoes: Echo[], enemyColor: string,
+    camera: PerspectiveCamera, los: (from: Vec3, to: Vec3) => boolean) {
     this.enemy.set(enemyColor)
+    const eye = camera.position.toArray()
     let ring = 0
     for (const echo of echoes) {
       if (!echo.enemy || ring === this.echoes.length) continue
       const mesh = this.echoes[ring++]
       const progress = Math.max(0, Math.min(1, (now - echo.at) / 900))
-      mesh.position.set(echo.position[0], 0.016, echo.position[2])
-      mesh.scale.setScalar(this.reduced ? 0.8 : Math.max(0.03, progress * 1.2))
+      const [x, y, z] = echo.position
+      const beacon: Vec3 = [x, y + 1.05, z]
+      const direct = los(eye, beacon)
+      const radius = this.reduced ? 0.8 : Math.max(0.03, progress * 1.2)
+      if (direct) {
+        mesh.position.set(x, y + 0.016, z)
+        mesh.rotation.set(-Math.PI / 2, 0, 0)
+        mesh.scale.setScalar(radius)
+      } else {
+        mesh.position.set(...beacon)
+        mesh.quaternion.copy(camera.quaternion)
+        const minimum = mesh.position.distanceTo(camera.position) * 0.038
+        mesh.scale.setScalar(Math.max(radius, 0.36, minimum))
+      }
+      if (mesh.material.depthTest !== direct) {
+        mesh.material.depthTest = direct
+        mesh.material.needsUpdate = true
+      }
       mesh.material.color.copy(this.enemy)
       mesh.material.opacity = this.reduced ? 0.75 : 0.9 * (1 - progress)
       mesh.visible = true

@@ -133,6 +133,19 @@ it('joins with a scoped transport, possesses a bot, then resumes Buy without a s
     expect(second.info.localSlot).toBe(1)
     expect(first.info.status).toBe('client')
     expect(second.info.status).toBe('client')
+    const sendBeacon = (recipient: string, epoch: number) => listeners.get(recipient)?.(
+      EVENT_RAW, 'outsider', encodeControl(packet.beacon, {
+        epoch, hostSince: 0, tick: 0, humans: 1, max: 6, hash: host.game.content_hash(),
+      }), 'tc-strike:v1:ABCDE')
+    const original = host.game
+    const state = original.state_hash()
+    sendBeacon('original-host', 5)
+    sendBeacon('first-peer', 5)
+    expect(host.info.status).toBe('host')
+    expect(host.info.humans).toBe(3)
+    expect(host.game).toBe(original)
+    expect(host.game.state_hash()).toBe(state)
+    expect(first.info.status).toBe('client')
     expect(positions.every((p) => p[0] === 0 && p[1] === 0 && p[2] === 0 && p[3] === 'tc-strike:v1:ABCDE')).toBe(true)
     expect((first.view().players.find((p) => p.slot === 3)?.flags ?? layout.playerFlags.bot) & layout.playerFlags.bot).toBe(0)
     // Spoofed commands have no access to an already possessed slot.
@@ -150,6 +163,13 @@ it('joins with a scoped transport, possesses a bot, then resumes Buy without a s
     listeners.get('second-peer')?.(EVENT_PEER_DISCONNECTED, 'original-host', null, 'tc-strike:v1:ABCDE')
     expect(second.info.status).toBe('host')
     expect(second.resumed).toBe(true)
+    const migrated = second.game
+    const resumedState = migrated.state_hash()
+    sendBeacon('second-peer', 5)
+    sendBeacon('second-peer', 0)
+    expect(second.info.status).toBe('host')
+    expect(second.game).toBe(migrated)
+    expect(second.game.state_hash()).toBe(resumedState)
     drill()
     expect(first.info.status).toBe('client')
     expect(first.info.localSlot).toBe(3)

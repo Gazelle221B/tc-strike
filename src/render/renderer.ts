@@ -6,6 +6,7 @@ import { decodeAngles } from '../game/input'
 import { layout } from '../game/layout'
 import type { Aim, Echo } from '../game/session'
 import type { GameEvent, GameView, Vec3 } from '../game/layout'
+import { enemyHex } from '../game/settings'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
 import { Actors, ViewModel } from './actors'
@@ -84,8 +85,7 @@ export class GameRenderer {
   private damageAt = -Infinity
   private blastAt = -Infinity
   private beepAt = -Infinity
-  private predictedAt = -Infinity
-  private predictedCounter?: number
+  private readonly pendingShots: { counter: number; weapon: number; endpoint: Vec3; at: number }[] = []
   private width = 0
   private height = 0
   private scale = 0
@@ -97,7 +97,7 @@ export class GameRenderer {
     this.actors = new Actors(this.scene, settings)
     this.viewScene.add(new HemisphereLight('#dfe8f0', '#4a5560', 2.5))
     this.model = new ViewModel(this.viewScene)
-    this.effects = new Effects(this.scene, this.viewScene, settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52', this.reduced)
+    this.effects = new Effects(this.scene, this.viewScene, enemyHex(settings), this.reduced)
   }
 
   private resize(fov: number) {
@@ -120,8 +120,13 @@ export class GameRenderer {
     }
   }
 
+  resetShots() {
+    this.pendingShots.length = 0
+    this.shotAt = -Infinity
+  }
+
   draw(view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], now: number,
-    los: (from: Vec3, to: Vec3) => boolean) {
+    los: (from: Vec3, to: Vec3) => boolean, predictedShots: Float32Array) {
     const ownSlot = view.header.localSlot
     const spectate = view.view.spectateSlot !== layout.none
     const cameraSlot = spectate ? view.view.spectateSlot : ownSlot
@@ -149,7 +154,18 @@ export class GameRenderer {
     this.renderer.shadowMap.enabled = this.settings.shadows
     this.resize(effectiveFov(view, this.settings))
     const muzzle = () => new Vector3(0.22, -0.17, -0.67).applyQuaternion(this.camera.quaternion).add(this.camera.position)
-    let confirmed = false
+    while (this.pendingShots.length && now - this.pendingShots[0].at >= 500) this.pendingShots.shift()
+    if (view.header.phase === layout.phase.buy) this.resetShots()
+    if (!spectate && player && player.hp > 0) {
+      for (let i = 0; i < predictedShots.length; i += 5) {
+        const [counter, weapon, x, y, z] = predictedShots.subarray(i, i + 5)
+        if (this.pendingShots.some((shot) => shot.counter === counter)) continue
+        const endpoint: Vec3 = [x, y, z]
+        this.pendingShots.push({ counter, weapon, endpoint, at: now })
+        this.effects.shot(muzzle(), endpoint, now, true, false)
+        this.shotAt = now
+      }
+    }
     events.forEach((event, index) => {
       if (event.kind === kinds.shot && event.arg !== 0) {
         const shooter = view.players.find((p) => p.slot === event.slotA)
@@ -161,46 +177,20 @@ export class GameRenderer {
         const from = own
           ? muzzle()
           : new Vector3(...(event.source ?? shooter.position)).add(new Vector3(0, 1.33, 0))
-        const predicted = own && !spectate && now - this.predictedAt < 100
-        this.effects.shot(from, event.position, now, own, !enemyHit, !predicted)
-        if (own) {
-          confirmed = true
-          if (!predicted) this.shotAt = now
-          this.predictedAt = -Infinity
-        }
+        // Reliable Shot events arrive in order. Match each confirmation to one shot of that weapon.
+        const match = event.slotA === ownSlot ? this.pendingShots.findIndex((shot) => shot.weapon === event.arg) : -1
+        const predicted = match < 0 ? undefined : this.pendingShots.splice(match, 1)[0]
+        const [x, y, z] = event.position
+        const correction = predicted !== undefined && Math.hypot(
+          x - predicted.endpoint[0], y - predicted.endpoint[1], z - predicted.endpoint[2],
+        ) >= 0.12
+        this.effects.shot(from, event.position, now, own, !enemyHit, !predicted || correction, !predicted)
+        if (own && !predicted) this.shotAt = now
       }
       if (event.kind === kinds.hitBody || event.kind === kinds.hitHead) this.effects.hit(event.position, now)
     })
-    const local = view.local
-    const active = view.header.phase === layout.phase.live || view.header.phase === layout.phase.bombPlanted
-    const ammo = weapon === 1 ? local.magPistol : local.magPrimary
-    if (!confirmed && active && aim.fire && !spectate && player && player.hp > 0 && weapon > 0 &&
-        ammo > 0 && local.fireCd <= 1 && !local.reloadLeft && !local.switchLeft &&
-        !(view.view.interact && local.prevButtons & layout.buttons.use) &&
-        (!(local.prevButtons & layout.buttons.fire) || params.weapons[weapon]?.automatic) &&
-        this.predictedCounter !== local.shotCounter) {
-      this.predictedCounter = local.shotCounter
-      this.predictedAt = this.shotAt = now
-      const eye = this.camera.position.toArray()
-      const direction = new Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion)
-      const at = (distance: number): Vec3 => [
-        eye[0] + direction.x * distance, eye[1] + direction.y * distance, eye[2] + direction.z * distance,
-      ]
-      let far = 100
-      let near = 0
-      if (!los(eye, at(far))) {
-        for (let i = 0; i < 10; i++) {
-          const midpoint = (near + far) * 0.5
-          if (los(eye, at(midpoint))) near = midpoint
-          else far = midpoint
-        }
-      }
-      this.effects.shot(muzzle(), at(far), now, true, false)
-    }
-    if (!aim.fire) this.predictedCounter = undefined
-    const enemy = this.settings.enemyColor === 'yellow' ? '#ffd400' : '#e14b52'
     this.model.update(weapon, scoped, view, aim, now, this.shotAt, this.reduced)
-    this.effects.update(now, this.model.muzzle(weapon), !scoped, echoes, enemy)
+    this.effects.update(now, this.model.muzzle(weapon), !scoped, echoes, enemyHex(this.settings), this.camera, los)
     this.renderer.autoClear = true
     this.renderer.render(this.scene, this.camera)
     this.renderer.clearDepth()

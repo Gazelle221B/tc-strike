@@ -1,12 +1,13 @@
 use std::collections::VecDeque;
 
 use crate::{
+    combat::{self, Pose},
     map::Map,
     math::{fnv1a32_continue, Vec3},
     params::{Params, TickTimes},
     player::{self, InputCmd, PlayerState, SlotKind, USE},
     round::{BombState, Phase, Team},
-    weapon::{self, Loadout},
+    weapon::{self, Loadout, ShotIntent},
     wire::{self, Snapshot, SnapshotLocal, ViewExtra, MAX_VIEW_LEN, NONE},
     world::World,
 };
@@ -15,6 +16,7 @@ const INPUT_HISTORY: usize = 64;
 const SNAPSHOT_HISTORY: usize = 8;
 const INTERPOLATION_DELAY: u32 = 4;
 const CORRECTION_TICKS: f32 = 6.4;
+const SHOT_FX_LEN: usize = 5;
 
 pub struct Replica {
     params: Params,
@@ -26,6 +28,7 @@ pub struct Replica {
     newest_input: Option<u32>,
     predicted_seq: Option<u32>,
     predicted: Option<PlayerState>,
+    predicted_shots: Vec<f32>,
     previous_pos: Vec3,
     history: VecDeque<Snapshot>,
     ticks_since_snapshot: u32,
@@ -49,6 +52,7 @@ impl Replica {
             newest_input: None,
             predicted_seq: None,
             predicted: None,
+            predicted_shots: Vec::new(),
             previous_pos: Vec3::ZERO,
             history: VecDeque::with_capacity(SNAPSHOT_HISTORY),
             ticks_since_snapshot: 0,
@@ -115,7 +119,7 @@ impl Replica {
         });
         self.pending.retain(|cmd| newer(cmd.seq, header.ack_seq));
         for &cmd in &self.pending {
-            self.step_player(&mut player, cmd, &snapshot);
+            let _ = self.step_player(&mut player, cmd, &snapshot);
         }
 
         let correction = self
@@ -135,6 +139,7 @@ impl Replica {
         self.ticks_since_snapshot = 0;
         if hard_reset {
             self.history.clear();
+            self.predicted_shots.clear();
         } else if self.history.len() == SNAPSHOT_HISTORY {
             self.history.pop_front();
         }
@@ -230,9 +235,14 @@ impl Replica {
         0
     }
 
-    fn step_player(&self, player: &mut PlayerState, cmd: InputCmd, snapshot: &Snapshot) {
+    fn step_player(
+        &self,
+        player: &mut PlayerState,
+        cmd: InputCmd,
+        snapshot: &Snapshot,
+    ) -> Option<ShotIntent> {
         if !player.alive() {
-            return;
+            return None;
         }
         let fighting = matches!(snapshot.header.phase, 1 | 2);
         let interacting = cmd.down(USE) && matches!(self.interact(player, snapshot), 1 | 2);
@@ -245,8 +255,7 @@ impl Replica {
             speed,
             !fighting || interacting,
         );
-        // Only local weapon presentation is predicted. Shot intents are discarded.
-        weapon::step(
+        let actions = weapon::step(
             player,
             cmd,
             &self.params,
@@ -256,6 +265,55 @@ impl Replica {
             fighting && !interacting,
         );
         player.prev_buttons = cmd.buttons;
+        actions.shot
+    }
+
+    // Each record is the shot counter, weapon id and XYZ endpoint.
+    pub fn take_predicted_shots(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.predicted_shots)
+    }
+
+    fn predict_shot_endpoint(&self, shot: ShotIntent, team: Team, snapshot: &Snapshot) -> Vec3 {
+        let frame = self
+            .history
+            .iter()
+            .rev()
+            .find(|frame| !newer(frame.header.tick, shot.view_tick))
+            .or_else(|| self.history.front())
+            .unwrap_or(snapshot);
+        let targets = frame
+            .players
+            .iter()
+            .filter(|p| p.flags & wire::ALIVE != 0)
+            .map(|p| {
+                let team = if p.flags & wire::DEF_TEAM != 0 {
+                    Team::Def
+                } else {
+                    Team::Atk
+                };
+                let height = if p.flags & wire::CROUCHED != 0 {
+                    self.params.movement.crouch_height
+                } else {
+                    self.params.movement.height
+                };
+                (
+                    p.slot,
+                    team,
+                    Pose {
+                        position: wire::from_cm(p.pos_cm),
+                        height,
+                    },
+                )
+            });
+        combat::trace(
+            &self.map,
+            shot,
+            &self.params.weapons[usize::from(shot.weapon)],
+            &self.params.combat,
+            team,
+            targets,
+        )
+        .impact
     }
 
     pub fn tick(&mut self) {
@@ -271,7 +329,22 @@ impl Replica {
             .iter()
             .find(|cmd| self.predicted_seq.is_none_or(|seq| newer(cmd.seq, seq)))
         {
-            self.step_player(&mut player, cmd, snapshot);
+            if let Some(shot) = self
+                .step_player(&mut player, cmd, snapshot)
+                .filter(|s| s.weapon != weapon::BLADE)
+            {
+                let endpoint = self.predict_shot_endpoint(shot, player.team, snapshot);
+                if self.predicted_shots.len() == INPUT_HISTORY * SHOT_FX_LEN {
+                    self.predicted_shots.drain(..SHOT_FX_LEN);
+                }
+                self.predicted_shots.extend_from_slice(&[
+                    f32::from(player.loadout.shot_counter),
+                    f32::from(shot.weapon),
+                    endpoint.x,
+                    endpoint.y,
+                    endpoint.z,
+                ]);
+            }
             self.predicted_seq = Some(cmd.seq);
         }
         self.predicted = Some(player);

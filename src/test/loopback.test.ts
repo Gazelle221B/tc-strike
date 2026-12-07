@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import paramsJson from '../../crates/cs-core/params/default.json?raw'
 import mapJson from '../../crates/cs-core/maps/de_mist.json?raw'
 import { encodeInput } from '../game/input'
-import { decodeView, layout } from '../game/layout'
+import { decodeEvents, decodeView, layout } from '../game/layout'
 import { Game, initSync } from '../game/pkg/cs_core.js'
 import { Protocol, packet } from '../net/protocol'
 
@@ -192,4 +192,46 @@ it('smooths medium local corrections, snaps large ones and interpolates other pl
   expect(view(client, 0, 0).local.position[0]).toBeCloseTo(x + 0.6, 4)
   snapshot(16, 3, 60)
   expect(view(client, 0, 0).local.position[0]).toBeCloseTo(x + 3, 4)
+})
+
+it('predicts the same spread impacts as the host while running and firing automatically', () => {
+  const params = JSON.parse(paramsJson)
+  params.economy.startMoney = 8_000
+  const configured = JSON.stringify(params)
+  using host = new Game(configured, mapJson, seed, 0)
+  using client = new Game(configured, mapJson, seed, 1)
+  expect(host.set_slot(0, layout.team.atk, 1, 1)).toBe(true)
+  expect(host.set_slot(1, layout.team.def, 1, 1)).toBe(true)
+  expect(host.command(0, 1, 3)).toBe(true)
+  expect(host.command(0, 2, 0)).toBe(true)
+  expect(host.command(1, 2, 0)).toBe(true)
+  host.tick()
+  expect(client.apply_snapshot(host.snapshot(0))).toBe(true)
+  const yaw = view(host, 0).players[0].yaw
+  const cmd = new Uint8Array(layout.input.size)
+  let shots = 0
+  for (let seq = 1; seq <= 50; seq++) {
+    encodeInput({
+      seq, buttons: layout.buttons.forward | layout.buttons.fire, yaw, pitch: 0,
+      weaponSel: layout.weaponSelection.none, viewTick: client.view_tick(),
+    }, cmd)
+    expect(host.push_input(0, client.local_input(cmd))).toBe(true)
+    client.tick()
+    host.tick()
+    const confirmed = decodeEvents(host.take_events()).find((event) => event.kind === layout.eventKind.shot)
+    const prediction = client.take_predicted_shots()
+    if (confirmed) {
+      expect(prediction).toHaveLength(5)
+      const [counter, weapon, x, y, z] = prediction
+      expect(counter).toBe(++shots)
+      expect(weapon).toBe(confirmed.arg)
+      const [X, Y, Z] = confirmed.position
+      expect(Math.hypot(x - X, y - Y, z - Z)).toBeLessThan(0.12)
+    } else {
+      expect(prediction).toHaveLength(0)
+    }
+  }
+  expect(shots).toBeGreaterThanOrEqual(4)
+  expect(host.take_predicted_shots()).toHaveLength(0)
+  expect(client.take_predicted_shots()).toHaveLength(0)
 })

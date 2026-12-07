@@ -207,7 +207,8 @@ export class Sfx {
     }
     output.connect(buses[request.bus])
     if (request.priority === 0) {
-      for (const bus of [buses.world, buses.self]) {
+      const hitConfirm = request.sound === 'hit' || request.sound === 'head'
+      for (const bus of hitConfirm ? [buses.world] : [buses.world, buses.self]) {
         bus.gain.cancelScheduledValues(now)
         bus.gain.setValueAtTime(duckGain, now)
         bus.gain.setValueAtTime(duckGain, now + 0.15)

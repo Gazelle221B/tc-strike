@@ -2,7 +2,7 @@ use cs_core::{
     math::{Vec3, HZ},
     player::{InputCmd, FIRE, FORWARD, RIGHT, WALK},
     round::Phase,
-    wire::{EventKind, Snapshot, FAST_FORWARD_FLAG, NONE},
+    wire::{EventKind, Snapshot, FAST_FORWARD_FLAG},
     world::World,
 };
 
@@ -112,7 +112,7 @@ fn solo_fast_forward_and_spectating_follow_living_players() {
     world.tick();
     assert!(world.view(0, 1.0));
     let view = Snapshot::decode(world.view_bytes()).unwrap();
-    assert_eq!(view.view.unwrap().spectate_slot, NONE);
+    assert_eq!(view.view.unwrap().spectate_slot, 3);
     assert_eq!(world.round.phase, Phase::RoundEnd);
 
     for _ in 0..world.round.ticks_left {

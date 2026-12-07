@@ -89,20 +89,26 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
       }
       let hit: Hit | undefined
       let hitUntil = -Infinity
+      let hitAt = -Infinity
       let damage: HudFrame['damage']
       let beepAt = -Infinity
       let blastAt = -Infinity
       let roundAt = -Infinity
       const kills: Kill[] = []
+      let drawnGame = sim.game
       try {
-        session.current = new Session(sim, surface, settings, graphics.backend, (view, aim, events, echoes, hint, now) => {
+        session.current = new Session(sim, surface, settings, graphics.backend, (view, aim, events, echoes, hint, now, predictedShots) => {
           if (shot && shot !== 'buy') {
             const frame = captureView(shot, view, aim, now)
             view = frame.view
             aim = frame.aim
             echoes = frame.echoes
           }
-          graphics.draw(view, aim, events, echoes, now, (from, to) => sim.game.los(...from, ...to))
+          if (drawnGame !== sim.game) {
+            drawnGame = sim.game
+            graphics.resetShots()
+          }
+          graphics.draw(view, aim, events, echoes, now, (from, to) => drawnGame.los(...from, ...to), predictedShots)
           const own = view.header.localSlot
           if (import.meta.env.MODE === 'shots' && shot) surface.dataset.shot = shot
           for (const event of events) {
@@ -112,6 +118,8 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
             if (event.kind === kinds.phaseChange && event.arg === phase.buy) {
               kills.length = 0
               damage = undefined
+              hit = undefined
+              hitUntil = -Infinity
             }
             if ((event.kind === kinds.hitBody || event.kind === kinds.hitHead) && event.slotB === own) {
               damage = { at: now, position: event.source ?? event.position }
@@ -127,14 +135,17 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
             if (event.kind === kinds.buyDenied) setBuyStatus(event.arg === 3 ? 'アーマーは満タンです' : '購入できませんでした')
             const confirmed = event.kind === kinds.hitBody ? 'body' : event.kind === kinds.hitHead ? 'head' :
               event.kind === kinds.kill ? (event.arg & 0x80 ? 'headKill' : 'kill') : undefined
-            if (confirmed) {
+            const kill = confirmed === 'kill' || confirmed === 'headKill'
+            const showingKill = now < hitUntil && (hit === 'kill' || hit === 'headKill')
+            if (confirmed && (kill || !showingKill)) {
               hit = confirmed
-              hitUntil = now + 120
+              hitAt = now
+              hitUntil = now + (kill ? 350 : 120)
             }
           }
           while (kills.length && now - kills[kills.length - 1].at > 6500) kills.pop()
           setHud({ view, aim, echoes, hint, damage, kills: [...kills], beepAt, blastAt, roundAt, now,
-            hit: now < hitUntil ? hit : undefined, fov: effectiveFov(view, settings) })
+            hit: now < hitUntil ? hit : undefined, hitAt, fov: effectiveFov(view, settings) })
         }, (locked) => {
           if (locked) {
             played.current = true
@@ -183,21 +194,23 @@ function Runtime({ forceWebGL, restart }: { forceWebGL: boolean; restart: (force
   }, [settings])
   const join = (code: string) => session.current?.join(code)
   const inGame = screen.kind === 'playing' || screen.kind === 'paused'
+  const shopping = panel === 'buy' && (inGame || screen.kind === 'ready')
   const captured = import.meta.env.MODE === 'shots' && shot && shot !== 'buy' && screen.kind === 'ready'
 
   return (
     <main class="game">
       <canvas class="game-canvas" ref={canvas} aria-label="Mist Yard" />
-      {(inGame || captured) && hud && <Hud {...hud} backend={screen.backend} settings={settings} room={room} />}
+      {(inGame || captured || shopping) && hud && <Hud {...hud} backend={screen.backend} settings={settings} room={room} />}
       {screen.kind === 'boot' && <StatusMenu title="起動中…" />}
       {screen.kind === 'gpuError' && <GpuMenu error={screen.error} forced={forceWebGL}
         retry={() => restart(forceWebGL)} compatibility={() => restart(true)} />}
       {screen.kind === 'fatal' && <StatusMenu title={screen.gpuLost ? 'GPU デバイスが失われました' : 'ゲームを続行できません'}
         detail={screen.message} reload />}
-      {screen.kind === 'ready' && !captured &&
-        <StartMenu start={start} pending={locking} error={pointerError} room={room} join={join} />}
-      {inGame && panel === 'buy' && hud && <BuyMenu view={hud.view} settings={settings} close={start} status={buyStatus}
-        buy={(item) => session.current?.buy(item)} autoBuy={() => session.current?.autoBuy()} />}
+      {(screen.kind === 'ready' || screen.kind === 'paused') && !captured && panel === 'none' &&
+        <StartMenu start={start} pending={locking} error={pointerError} room={room} join={join}
+          openBuy={hud?.view.header.phase === phase.buy ? () => session.current?.openBuy() : undefined} />}
+      {shopping && hud && <BuyMenu view={hud.view} settings={settings} close={() => session.current?.closeBuy()} status={buyStatus}
+        locked={screen.kind === 'playing'} buy={(item) => session.current?.buy(item)} autoBuy={() => session.current?.autoBuy()} />}
       {inGame && panel === 'settings' && <SettingsMenu settings={settings} update={update} resume={start} error={pointerError} room={room} join={join} />}
       {inGame && scoreboard && hud && <Scoreboard view={hud.view} settings={settings} room={room} />}
     </main>

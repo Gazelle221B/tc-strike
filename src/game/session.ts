@@ -19,17 +19,18 @@ declare global {
 
 export type Panel = 'none' | 'buy' | 'settings'
 export interface Echo { position: Vec3; at: number; enemy: boolean }
-export type Aim = Input['aim'] & { swayX: number; swayY: number; fire: boolean }
+export type Aim = Input['aim'] & { swayX: number; swayY: number }
 
 const soloSeed = 0x4d495354
 const tickMs = 1000 / params.tickRate
 const maxSteps = 4
+const noPredictedShots = new Float32Array()
 const phaseNames = Object.keys(layout.phase)
 const { eventKind: kinds, playerFlags: flags } = layout
 const difficultyIndex = (settings: Settings) => ['easy', 'normal', 'hard'].indexOf(settings.botDifficulty)
 const botSlots = [1, 2, 3, 4, 5]
 
-type Draw = (view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], hint: HintId | undefined, now: number) => void
+type Draw = (view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], hint: HintId | undefined, now: number, predictedShots: Float32Array) => void
 
 export function cameraPlayer(view: GameView) {
   const slot = view.view.spectateSlot === layout.none ? view.header.localSlot : view.view.spectateSlot
@@ -138,7 +139,7 @@ export class Session {
         const player = cameraPlayer(view)
         this.input.scoped = !!(local && local.flags & flags.scoped)
         if (local) this.input.setWeapon(local.weaponId)
-        const aim = { ...this.input.aim, swayX: this.input.mouseSway.x, swayY: this.input.mouseSway.y, fire: this.input.firing }
+        const aim = { ...this.input.aim, swayX: this.input.mouseSway.x, swayY: this.input.mouseSway.y }
         this.input.mouseSway.x = this.input.mouseSway.y = 0
         if (this.started && player) {
           const yaw = view.view.spectateSlot === layout.none ? aim.yaw : decodeAngles(player.yaw, player.pitch).yaw
@@ -146,7 +147,8 @@ export class Session {
           this.updateEchoes(view, player, now)
           this.audio.frame(view, this.events, ear, yaw)
         }
-        draw(view, aim, this.events, this.echoes, this.hint, now)
+        draw(view, aim, this.events, this.echoes, this.hint, now,
+          this.client ? sim.game.take_predicted_shots() : noPredictedShots)
         this.events.length = 0
       } catch (error) {
         onFatal(error)
@@ -174,7 +176,7 @@ export class Session {
     this.tick = this.seq = this.accumulated = 0
     this.events.length = this.echoes.length = 0
     this.time = performance.now()
-    if (this.panel === 'buy') this.setPanel('settings')
+    this.closeBuy()
     return game
   }
 
@@ -210,10 +212,10 @@ export class Session {
       const local = view.players.find((p) => p.slot === this.localSlot)
       if (local) {
         const aim = decodeAngles(local.yaw, local.pitch)
-        this.input.setAim(aim.yaw, aim.pitch)
+        this.input.setAim(aim.yaw, aim.pitch, !reset)
       }
     }
-    if (this.phase !== layout.phase.buy && this.panel === 'buy') this.setPanel('settings')
+    if (this.phase !== layout.phase.buy) this.closeBuy()
     this.updateDebug()
   }
 
@@ -244,6 +246,16 @@ export class Session {
   buy(item: number) { return this.purchase(1, item) }
   autoBuy() { return this.purchase(3, 0) }
 
+  openBuy() {
+    if (this.phase !== layout.phase.buy || this.panel === 'settings') return
+    this.finishHint('buy')
+    this.setPanel('buy')
+  }
+
+  closeBuy() {
+    if (this.panel === 'buy') this.setPanel('none')
+  }
+
   updateSettings() {
     if (this.client) return
     const difficulty = difficultyIndex(this.settings)
@@ -270,13 +282,13 @@ export class Session {
   }
 
   private routeKey(event: KeyboardEvent) {
-    if (!this.started || event.defaultPrevented || event.isComposing) return false
+    if (event.defaultPrevented || event.isComposing) return false
     const { keys } = this.settings
     const code = event.code
     if (this.panel === 'settings') return false
     if (this.panel === 'buy') {
-      if (code === keys.menu || code === keys.buy) {
-        if (!event.repeat) void this.lock().catch(() => this.setPanel('settings'))
+      if (code === keys.buy) {
+        if (!event.repeat) this.closeBuy()
       } else if (code === keys.autoBuy) {
         if (!event.repeat) this.autoBuy()
       } else if (/^Digit[1-4]$/.test(code)) {
@@ -284,7 +296,7 @@ export class Session {
       } else if (code === keys.ready) {
         if (!event.repeat) {
           this.purchase(2, 0)
-          void this.lock().catch(() => this.setPanel('settings'))
+          this.closeBuy()
         }
       } else {
         return false
@@ -292,7 +304,7 @@ export class Session {
       event.preventDefault()
       return true
     }
-    if (!this.input.locked) return false
+    if (!this.started || !this.input.locked) return false
     if (code === keys.menu) {
       event.preventDefault()
       document.exitPointerLock()
@@ -309,11 +321,7 @@ export class Session {
       if (event.repeat) return true
       if (code === keys.ready) this.purchase(2, 0)
       else if (code === keys.autoBuy) this.autoBuy()
-      else {
-        this.finishHint('buy')
-        this.setPanel('buy')
-        document.exitPointerLock()
-      }
+      else this.openBuy()
       return true
     }
     return false
@@ -325,7 +333,14 @@ export class Session {
       this.finishHint('buy')
       this.audio.ui()
     }
-    return this.client ? this.room.sendCommand(kind, arg) : this.sim.game.command(this.localSlot, kind, arg)
+    if (this.client) return this.room.sendCommand(kind, arg)
+    const { game } = this.sim
+    const accepted = game.command(this.localSlot, kind, arg)
+    if (!this.started && !this.room.active && kind !== 2) {
+      game.flush_buy_commands()
+      this.present(decodeEvents(game.take_events()))
+    }
+    return accepted
   }
 
   private finishHint(id: HintId) {

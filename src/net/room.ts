@@ -414,10 +414,13 @@ export class Room {
     switch (message.type) {
       case packet.beacon: {
         const beacon = { ...message.body, id: from }
-        if ((!this.host && this.status === 'joining') || this.slots.has(from)) this.candidates.set(from, beacon)
+        const member = this.slots.has(from)
+        if (!member && ((this.status === 'host' && this.host && this.host.epoch > 0) ||
+            ((this.status === 'host' || this.status === 'client') && beacon.epoch > 0))) break
+        if ((!this.host && this.status === 'joining') || member) this.candidates.set(from, beacon)
         if (this.isMigrating) this.advanceMigration(now)
         else if (this.status === 'host' && this.host && beacon.hash === this.game.hash && compareHosts(beacon, this.host) < 0) {
-          if (this.migrationUntil && beacon.epoch === this.host.epoch && this.slots.has(from)) this.followMigration(beacon, now)
+          if (this.migrationUntil && beacon.epoch === this.host.epoch && member) this.followMigration(beacon, now)
           else this.requestJoin(beacon, now, now + joinMs)
         } else if (this.status === 'client' && this.host?.epoch === 0 && beacon.epoch === 0 &&
             beacon.hash === this.game.hash && compareHosts(beacon, this.host) < 0) {

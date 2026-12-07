@@ -1,4 +1,5 @@
 import { Bomb, Copy, Crosshair, Ear, Heart, Radio, Shield, Skull, Sword, Target, Zap } from 'lucide-preact'
+import { memo } from 'preact/compat'
 import { useState } from 'preact/hooks'
 import type { RoomInfo } from '../net/room'
 import { decodeAngles } from '../game/input'
@@ -6,7 +7,7 @@ import { layout } from '../game/layout'
 import type { GameView, Vec3 } from '../game/layout'
 import { cameraPlayer } from '../game/session'
 import type { Aim, Echo } from '../game/session'
-import { keyLabel } from '../game/settings'
+import { enemyHex, keyLabel } from '../game/settings'
 import type { HintId, Settings } from '../game/settings'
 import { mapData, params } from '../game/sim'
 import type { Backend } from '../render/renderer'
@@ -19,6 +20,7 @@ export interface HudFrame {
   fov: number
   now: number
   hit?: Hit
+  hitAt: number
   damage?: { position: Vec3; at: number }
   kills: Kill[]
   echoes: Echo[]
@@ -58,7 +60,20 @@ const radarHeight = south - north
 const weaponIcons = [Sword, Crosshair, Zap, Crosshair, Target]
 const localDef = (view: GameView) => Boolean((view.players.find((p) => p.slot === view.header.localSlot)?.flags ?? 0) & flags.def)
 
-function Radar({ view, aim, echoes, now }: Pick<HudFrame, 'view' | 'aim' | 'echoes' | 'now'>) {
+const RadarMap = memo(() => (
+  <g>
+    <rect x={west} y={north} width={radarWidth} height={radarHeight} class="radar-floor" />
+    {mapData.solids.filter((solid) => !solid.id.startsWith('OUT_')).map(({ id, min: [x, , z], max: [X, , Z] }) =>
+      <rect key={id} x={x} y={z} width={X - x} height={Z - z} class="radar-wall" />)}
+    {mapData.sites.map(({ id, bounds: [x, X, z, Z] }) =>
+      <g key={id} class="radar-site">
+        <rect x={x} y={z} width={X - x} height={Z - z} />
+        <text x={(x + X) / 2} y={(z + Z) / 2} dominant-baseline="central" text-anchor="middle">{id}</text>
+      </g>)}
+  </g>
+))
+
+function Radar({ view, aim, echoes, now, reduced }: Pick<HudFrame, 'view' | 'aim' | 'echoes' | 'now'> & { reduced: boolean }) {
   const watching = view.view.spectateSlot !== layout.none
   const listener = cameraPlayer(view)
   const direction = watching && listener ? decodeAngles(listener.yaw, listener.pitch).yaw : aim.yaw
@@ -69,20 +84,15 @@ function Radar({ view, aim, echoes, now }: Pick<HudFrame, 'view' | 'aim' | 'echo
   return (
     <div class="hud-card radar" aria-label="レーダー">
       <svg viewBox={west + ' ' + north + ' ' + radarWidth + ' ' + radarHeight} role="img" aria-label={mapData.displayName}>
-        <rect x={west} y={north} width={radarWidth} height={radarHeight} class="radar-floor" />
-        {mapData.solids.filter((solid) => !solid.id.startsWith('OUT_')).map(({ id, min: [x, , z], max: [X, , Z] }) =>
-          <rect key={id} x={x} y={z} width={X - x} height={Z - z} class="radar-wall" />)}
-        {mapData.sites.map(({ id, bounds: [x, X, z, Z] }) =>
-          <g key={id} class="radar-site">
-            <rect x={x} y={z} width={X - x} height={Z - z} />
-            <text x={(x + X) / 2} y={(z + Z) / 2} dominant-baseline="central" text-anchor="middle">{id}</text>
-          </g>)}
+        <RadarMap />
         {view.players.filter((p) => (p.flags & flags.alive) && Boolean(p.flags & flags.def) === def && p.slot !== listener?.slot)
           .map((p) => <circle key={p.slot} cx={p.position[0]} cy={p.position[2]} r=".66" class="radar-friend" />)}
-        {echoes.map(({ position: [x, , z], at, enemy }, index) => (
-          <circle key={index} cx={x} cy={z} r={enemy ? 1.13 : 0.55}
-            class={enemy ? 'radar-echo' : 'radar-friendly-echo'} opacity={Math.max(0.08, 1 - (now - at) / 900)} />
-        ))}
+        {echoes.map(({ position: [x, , z], at, enemy }, index) => {
+          const progress = Math.max(0, Math.min(1, (now - at) / 900))
+          const radius = enemy ? (reduced ? 3 : 2.5 + 1.7 * progress) : 0.55
+          return <circle key={index} cx={x} cy={z} r={radius}
+            class={enemy ? 'radar-echo' : 'radar-friendly-echo'} opacity={Math.max(0.25, 1 - progress)} />
+        })}
         {showBomb && <path d={'M' + bx + ' ' + (bz - 1.55) + 'l1.55 1.55-1.55 1.55-1.55-1.55z'} class="radar-bomb" />}
         {listener && <g class="radar-player" transform={'translate(' + listener.position[0] + ' ' + listener.position[2] + ') rotate(' + (-direction * 180 / Math.PI) + ')'}>
           <path class="radar-orientation" d="M0-4.8 2.1-0.6 0-1.6 -2.1-0.6z" />
@@ -109,7 +119,7 @@ function RoundStatus({ view, pulse }: { view: GameView; pulse: boolean }) {
       <span class="team-score"><small>ATK</small><strong>{h.scoreAtk}</strong>{dots(false)}</span>
       {planted
         ? <span class={'bomb-status' + (pulse ? ' pulse' : '')} aria-label="ボム設置済み"><Bomb size={21} /></span>
-        : <time class={seconds <= 10 ? 'warn' : ''}>{clock}</time>}
+        : <time class={h.phase === phase.live && seconds <= 10 ? 'warn' : ''}>{clock}</time>}
       <span class="team-score">{dots(true)}<strong>{h.scoreDef}</strong><small>DEF</small></span>
     </div>
     <span class="phase-label">
@@ -131,12 +141,12 @@ function Hint({ id, settings, action }: { id: HintId; settings: Settings; action
   return <div class="hud-card hint" role="status">{text[id]}</div>
 }
 
-export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, echoes, hint, beepAt, blastAt, roundAt, now, room }: HudFrame & {
+export function Hud({ view, aim, fov, backend, settings, hit, hitAt, damage, kills, echoes, hint, beepAt, blastAt, roundAt, now, room }: HudFrame & {
   backend: Backend; settings: Settings; room: RoomInfo
 }) {
   const local = view.players.find((p) => p.slot === view.header.localSlot)
   const camera = cameraPlayer(view)
-  const hp = local?.hp ?? 0
+  const hp = camera?.hp ?? 0
   const weaponId = camera?.weaponId ?? 0
   const spectating = view.view.spectateSlot !== layout.none
   const magazine = weaponId > 1 ? view.local.magPrimary : view.local.magPistol
@@ -155,12 +165,12 @@ export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, ech
   const damageAngle = damage ? (Math.atan2(damage.position[0] - localPos[0], -(damage.position[2] - localPos[2])) + aim.yaw) * 180 / Math.PI : 0
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   return (
-    <div class="hud" data-enemy-color={settings.enemyColor} aria-label="プレイ情報">
+    <div class="hud" data-enemy-color={settings.enemyColor} style={{ '--enemy-color': enemyHex(settings) }} aria-label="プレイ情報">
       {scoped && <div class="scope" aria-label="Longbow スコープ"><div class="scope-lines" /></div>}
       {damage && now - damage.at < 100 && <div class="damage-flash" aria-hidden="true" />}
       {now - blastAt < (reduced ? 280 : 300) && <div class="blast-flash" aria-hidden="true"
         style={{ opacity: reduced ? 0.20 : Math.max(0, 0.75 * (1 - (now - blastAt) / 300)) }} />}
-      <Radar view={view} aim={aim} echoes={echoes} now={now} />
+      <Radar view={view} aim={aim} echoes={echoes} now={now} reduced={reduced} />
       <RoundStatus view={view} pulse={now - beepAt < 140} />
       <div class="hud-top-right">
         <div class="hud-card room" aria-label="部屋">
@@ -187,7 +197,8 @@ export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, ech
       {camera && camera.hp > 0 && !scoped && <div class="crosshair" aria-hidden="true" style={{
         '--gap': gap + 'px', '--size': settings.crosshairSize + 'px', '--cross': settings.crosshairColor,
       }}><i /><i /><i /><i /></div>}
-      {hit && <svg class={'marker' + (head ? ' head' : '')} data-hit={hit} aria-hidden="true"
+      {hit && <svg key={kill ? hitAt : 'hit'} class={'marker' + (head ? ' head' : '') + (kill ? ' kill' : '')}
+        data-hit={hit} aria-hidden="true"
         viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width={kill ? 2.6 : 1.8}>
         <path d="M5 5l7 7m15-7-7 7M5 27l7-7m15 7-7-7" />
         {kill && <circle cx="16" cy="16" r="13" />}
@@ -207,7 +218,7 @@ export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, ech
         </div>}
       <div class="hud-card hud-vitals">
         <div><Heart size={16} /><small>HP</small><strong class={hp <= 25 ? 'low' : ''}>{hp}</strong></div>
-        <div><Shield size={16} /><small>アーマー</small><strong>{view.local.armor}</strong></div>
+        {!spectating && <div><Shield size={16} /><small>アーマー</small><strong>{view.local.armor}</strong></div>}
       </div>
       <div class="hud-center">
         {spectating && <div class="hud-card spectating" role="status"><Skull size={14} /> 観戦 · {playerName(view.view.spectateSlot, settings, room)}
@@ -215,7 +226,7 @@ export function Hud({ view, aim, fov, backend, settings, hit, damage, kills, ech
         {!spectating && hp === 0 && Boolean(view.header.flags & layout.snapshotFlags.fastForward) &&
           <div class="hud-card spectating" role="status">早送り <strong>×4</strong></div>}
         {hint && <Hint id={hint} settings={settings} action={action} />}
-        <div class={'hud-card noise' + (loud ? ' warn' : '')} aria-label={loud ? 'ノイズあり' : '静か'}><Ear size={17} /> NOISE</div>
+        <div class={'hud-card noise' + (loud ? ' warn' : '')}><Ear size={17} aria-hidden="true" /> {loud ? '音あり' : '静か'}</div>
       </div>
       <div class="hud-card hud-weapon">
         <div class="weapon-row">

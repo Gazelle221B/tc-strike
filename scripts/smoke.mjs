@@ -75,6 +75,18 @@ async function startRound(page, start) {
 }
 
 async function smoke(browser, url) {
+  const { page: unlocked } = await open(browser, url)
+  try {
+    await unlocked.getByRole('button', { name: '購入メニュー' }).click()
+    const buy = unlocked.getByRole('dialog', { name: '購入メニュー' })
+    await buy.getByRole('button', { name: /アーマー/ }).click()
+    await buy.getByRole('status').getByText('アーマー を購入しました').waitFor()
+    assert.equal(await buy.locator('.money').innerText(), '$150')
+    assert.deepEqual(await unlocked.evaluate(() => [document.pointerLockElement, window.__tcStrike.tick]), [null, 0])
+  } finally {
+    await unlocked.close()
+  }
+
   const { page, start } = await open(browser, url, true)
   try {
     const adapter = await page.evaluate(async () => {
@@ -92,19 +104,24 @@ async function smoke(browser, url) {
     await page.keyboard.press('b')
     const buy = page.getByRole('dialog', { name: '購入メニュー' })
     await buy.waitFor()
+    assert.equal(await page.evaluate(() => document.pointerLockElement?.tagName), 'CANVAS')
     await page.keyboard.press('f')
     await buy.getByRole('status').getByText('アーマー を購入しました').waitFor()
     assert.equal(await buy.locator('.money').innerText(), '$150')
-    await buy.getByRole('button', { name: '閉じる' }).click()
-    await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS')
-    await page.keyboard.press('Space')
-    await page.waitForFunction(() => window.__tcStrike.phase === 'live')
-    const tick = await page.evaluate(() => window.__tcStrike.tick)
+    await page.keyboard.press('b')
+    await buy.waitFor({ state: 'hidden' })
+    await page.keyboard.press('b')
+    await buy.waitFor()
     const arrow = page.locator('.radar-player')
     const origin = await arrow.getAttribute('transform')
     const startPosition = origin?.match(/translate\(([^ ]+) ([^)]+)\)/)?.slice(1).map(Number)
     assert.ok(startPosition, 'radar carries the actual player position')
     await page.keyboard.down('w')
+    await page.waitForFunction(() => window.__tcStrike.phase === 'live')
+    await buy.waitFor({ state: 'hidden' })
+    assert.equal(await page.getByRole('dialog', { name: '設定' }).count(), 0)
+    assert.equal(await page.evaluate(() => document.pointerLockElement?.tagName), 'CANVAS')
+    const tick = await page.evaluate(() => window.__tcStrike.tick)
     const ammo = page.locator('[data-ammo]')
     const before = Number(await ammo.innerText())
     for (let i = 0; i < 5; i++) {
@@ -168,6 +185,7 @@ async function takeShots(browser) {
           await startRound(page, start)
           await page.keyboard.press('b')
           await page.getByRole('dialog', { name: '購入メニュー' }).waitFor()
+          assert.equal(await page.evaluate(() => document.pointerLockElement?.tagName), 'CANVAS')
         } else {
           await page.getByLabel('プレイ情報').waitFor()
         }

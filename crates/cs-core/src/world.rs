@@ -413,6 +413,15 @@ impl World {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn flush_buy_commands(&mut self) {
+        let mut pending = Vec::new();
+        self.apply_commands(&mut pending);
+        for event in pending {
+            self.publish(event);
+        }
+    }
+
     fn apply_commands(&mut self, pending: &mut Vec<Event>) {
         let commands = std::mem::take(&mut self.commands);
         if self.round.phase != Phase::Buy {
@@ -1432,11 +1441,7 @@ impl World {
             alive
                 .clone()
                 .find(|(_, p)| Some(p.team) == team)
-                .or_else(|| {
-                    (!self.solo || local.is_none())
-                        .then(|| alive.into_iter().next())
-                        .flatten()
-                })
+                .or_else(|| alive.into_iter().next())
                 .map_or(NONE, |(i, _)| i as u8)
         };
         let camera = if spectate == NONE {
