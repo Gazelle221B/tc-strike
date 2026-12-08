@@ -2,6 +2,16 @@
 
 Mist Yard を舞台に、攻撃側と防衛側が 3 対 3 で設置・解除を争うタクティカル FPS です。足音や銃声が波紋になる「ミストエコー」で音が見えます。走ると早く移動できますが、位置を読まれやすくなります。起動後すぐにボットと対戦でき、同じ部屋コードで友人と P2P 対戦できます。
 
+## ダウンロード（Windows x64）
+
+**[最新版をダウンロード](https://github.com/Gazelle221B/tc-strike/releases/latest)** — 遊ぶだけなら Rust や Node.js のインストールもビルドも不要です。
+
+- `*_x64-setup.exe` — インストーラー（通常はこちら）
+- `*_x64_en-US.msi` — MSI インストーラー
+- `*_x64-portable.exe` — インストール不要の実行ファイル。Microsoft Edge WebView2 Runtime が必要です（Windows 11 は標準搭載）
+
+コード署名をしていないため、初回起動時に Windows SmartScreen の警告が出ることがあります。ファイルは GitHub Actions でビルドしており、`SHA256SUMS.txt` のハッシュと照合できます。
+
 ## 技術スタック
 
 - **UI とビルド** — Preact、TypeScript、Vite。HUD は Tik-Choco の `tc-space` のダークテーマ用デザイントークンを使用。
@@ -28,6 +38,8 @@ Mist Yard を舞台に、攻撃側と防衛側が 3 対 3 で設置・解除を�
 キー割り当ては設定画面から変更できます。Esc は固定です。
 
 ## 開発とテスト
+
+ソースからビルドする場合の手順です。Rust のビルドは `target/` に数 GB 使うことがあります。不要になったら `cargo clean` で削除できます。
 
 Node.js 22.12 以上の 22 系、pnpm 9、Rust stable、`wasm32-unknown-unknown` ターゲット、`wasm-pack` が必要です。Windows のデスクトップ開発には MSVC の C++ ビルドツールと Microsoft Edge WebView2 Runtime が必要です。
 
@@ -65,6 +77,15 @@ pnpm tauri build
 ```
 
 `pnpm tauri build` は Web アセットを組み込んだ `target/release/tc-strike.exe` と、`target/release/bundle/` 以下のインストーラーを生成します。インストーラーの作成に失敗した環境では、`pnpm tauri build --no-bundle` で実行ファイルを生成できます。
+
+### リリース
+
+`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`package.json` のバージョンを揃えて `main` に入れ、同じ番号のタグを push すると、GitHub Actions がビルドして Release に添付します。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## v1 の制約と信頼前提
 

@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the app version
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo install wasm-pack --locked
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pnpm install --frozen-lockfile
+      - run: cargo test -p cs-core
+      - run: pnpm wasm
+      - run: pnpm test
+      - run: pnpm tauri build
+      - name: Collect assets
+        run: |
+          mkdir release-assets
+          cp target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi release-assets/
+          cp target/release/tc-strike.exe "release-assets/tc-strike_${VERSION}_x64-portable.exe"
+          cd release-assets
+          sha256sum --text -- *.exe *.msi > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          Rust や Node.js を入れずに遊べる Windows x64 版です。
+
+          | ファイル | 用途 |
+          | --- | --- |
+          | \`tc-strike_${VERSION}_x64-setup.exe\` | インストーラー（通常はこちら） |
+          | \`tc-strike_${VERSION}_x64_en-US.msi\` | MSI インストーラー |
+          | \`tc-strike_${VERSION}_x64-portable.exe\` | インストール不要の実行ファイル。WebView2 Runtime が必要 |
+          | \`SHA256SUMS.txt\` | 改ざん・破損確認用のハッシュ |
+
+          コード署名をしていないため、初回起動時に Windows SmartScreen の警告が出ることがあります。
+          P2P 対戦では全員が同じバージョンを使ってください。
+          NOTES
+          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --title "tc-strike $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
