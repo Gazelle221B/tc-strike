@@ -7,9 +7,10 @@ use crate::{
     params::{Params, TickTimes},
     player::{self, InputCmd, PlayerState, SlotKind, USE},
     round::{BombState, Phase, Team},
+    shutters::ShutterState,
     weapon::{self, Loadout, ShotIntent},
-    wire::{self, Snapshot, SnapshotLocal, ViewExtra, MAX_VIEW_LEN, NONE},
-    world::World,
+    wire::{self, EventKind, Snapshot, SnapshotLocal, ViewExtra, MAX_VIEW_LEN, NONE},
+    world::{noise_level, World},
 };
 
 const INPUT_HISTORY: usize = 64;
@@ -17,6 +18,26 @@ const SNAPSHOT_HISTORY: usize = 8;
 const INTERPOLATION_DELAY: u32 = 4;
 const CORRECTION_TICKS: f32 = 6.4;
 const SHOT_FX_LEN: usize = 5;
+
+/// Own sound state after predicting one input. Snapshots do not carry it, so
+/// reconciliation resumes from the record of the acknowledged input.
+struct SoundRecord {
+    seq: u32,
+    level: u8,
+    footstep_distance: f32,
+    shot_counter: u16,
+}
+
+impl SoundRecord {
+    fn new(seq: u32, player: &PlayerState) -> Self {
+        Self {
+            seq,
+            level: player.last_noise_level,
+            footstep_distance: player.footstep_distance,
+            shot_counter: player.loadout.shot_counter,
+        }
+    }
+}
 
 pub struct Replica {
     params: Params,
@@ -28,6 +49,7 @@ pub struct Replica {
     newest_input: Option<u32>,
     predicted_seq: Option<u32>,
     predicted: Option<PlayerState>,
+    sounds: VecDeque<SoundRecord>,
     predicted_shots: Vec<f32>,
     previous_pos: Vec3,
     history: VecDeque<Snapshot>,
@@ -52,6 +74,7 @@ impl Replica {
             newest_input: None,
             predicted_seq: None,
             predicted: None,
+            sounds: VecDeque::with_capacity(INPUT_HISTORY),
             predicted_shots: Vec::new(),
             previous_pos: Vec3::ZERO,
             history: VecDeque::with_capacity(SNAPSHOT_HISTORY),
@@ -106,6 +129,9 @@ impl Replica {
         let Some(mut player) = self.restore_player(&snapshot) else {
             return false;
         };
+        let Some(shutters) = ShutterState::from_flags(header.flags) else {
+            return false;
+        };
         let hard_reset = previous.is_none_or(|last| {
             (
                 header.round_no,
@@ -117,9 +143,18 @@ impl Replica {
                 self.predicted.as_ref().is_some_and(PlayerState::alive),
             )
         });
+        // Before replaying inputs: defusing depends on the line of sight.
+        self.map.set_shutter_state(shutters);
+        if !hard_reset {
+            self.restore_sound(&mut player, &snapshot);
+        }
         self.pending.retain(|cmd| newer(cmd.seq, header.ack_seq));
+        self.sounds.clear();
+        self.sounds
+            .push_back(SoundRecord::new(header.ack_seq, &player));
         for &cmd in &self.pending {
             let _ = self.step_player(&mut player, cmd, &snapshot);
+            self.sounds.push_back(SoundRecord::new(cmd.seq, &player));
         }
 
         let correction = self
@@ -202,6 +237,41 @@ impl Replica {
         })
     }
 
+    /// Resumes the predicted noise at the acknowledged input, corrected by what
+    /// the snapshot proves about shots and the plant.
+    fn restore_sound(&self, player: &mut PlayerState, snapshot: &Snapshot) {
+        let header = snapshot.header;
+        if let Some(sound) = self
+            .sounds
+            .iter()
+            .rev()
+            .find(|sound| !newer(sound.seq, header.ack_seq))
+        {
+            player.footstep_distance = sound.footstep_distance;
+            let missed = player.loadout.shot_counter.wrapping_sub(sound.shot_counter) as i16;
+            player.last_noise_level = match missed {
+                0 => sound.level,
+                1.. => sound.level.max(noise_level(
+                    &self.params,
+                    EventKind::Shot,
+                    player.loadout.active,
+                )),
+                // The host never fired the predicted shot.
+                _ => 0,
+            };
+        }
+        let planted = BombState::Planted as u8;
+        if header.bomb_state == planted
+            && self.history.back().is_some_and(|last| {
+                last.header.bomb_state != planted && last.header.bomb_slot == header.local_slot
+            })
+        {
+            let age = self.timings.bomb.saturating_sub(header.phase_ticks_left);
+            player.last_noise_level =
+                noise_level(&self.params, EventKind::Planted, 0).saturating_sub(age.min(255) as u8);
+        }
+    }
+
     fn interact(&self, player: &PlayerState, snapshot: &Snapshot) -> u8 {
         if !player.alive() {
             return 0;
@@ -245,9 +315,11 @@ impl Replica {
             return None;
         }
         let fighting = matches!(snapshot.header.phase, 1 | 2);
-        let interacting = cmd.down(USE) && matches!(self.interact(player, snapshot), 1 | 2);
+        let eligible = matches!(self.interact(player, snapshot), 1 | 2);
+        let interacting = cmd.down(USE) && eligible;
+        let continuing = player.prev_buttons & USE != 0 && eligible;
         let speed = player.loadout.max_speed(&self.params);
-        player::step(
+        let steps = player::step(
             player,
             cmd,
             &self.map,
@@ -265,6 +337,28 @@ impl Replica {
             fighting && !interacting,
         );
         player.prev_buttons = cmd.buttons;
+
+        // Mirrors the events World publishes for this player.
+        let noise = &self.params.noise;
+        let footsteps = player::footsteps(player, cmd, steps.distance, speed, noise);
+        let starting =
+            !continuing && cmd.down(USE) && matches!(self.interact(player, snapshot), 1 | 2);
+        player.last_noise_level = [
+            (footsteps > 0, EventKind::Footstep, 0),
+            (steps.land_speed > noise.land_min_speed, EventKind::Land, 0),
+            (actions.reload_started, EventKind::ReloadStart, 0),
+            // Planting and defusing carry equally far.
+            (starting, EventKind::PlantStart, 0),
+            (
+                actions.shot.is_some(),
+                EventKind::Shot,
+                player.loadout.active,
+            ),
+        ]
+        .into_iter()
+        .filter(|&(happened, ..)| happened)
+        .map(|(_, kind, arg)| noise_level(&self.params, kind, arg))
+        .fold(player.last_noise_level.saturating_sub(1), u8::max);
         actions.shot
     }
 
@@ -346,6 +440,10 @@ impl Replica {
                 ]);
             }
             self.predicted_seq = Some(cmd.seq);
+            if self.sounds.len() == INPUT_HISTORY {
+                self.sounds.pop_front();
+            }
+            self.sounds.push_back(SoundRecord::new(cmd.seq, &player));
         }
         self.predicted = Some(player);
     }
@@ -469,11 +567,6 @@ impl Replica {
             .flatten();
         let m = &self.params.movement;
         let config = &self.params.weapons[usize::from(w.active)];
-        let running = player.grounded
-            && player.crouch_ticks == 0
-            && player.prev_buttons & (player::WALK | player::CROUCH) == 0
-            && player.velocity.horizontal().length()
-                > w.max_speed(&self.params) * self.params.noise.footstep_speed_frac;
         snapshot.view = Some(ViewExtra {
             recoil_pitch: weapon::recoil_pitch(config, w.spray),
             recoil_yaw: weapon::recoil_yaw(config, w.spray),
@@ -488,7 +581,11 @@ impl Replica {
                     }
                 },
             ),
-            noise_level: u8::from(running),
+            noise_level: if player.alive() {
+                player.last_noise_level
+            } else {
+                0
+            },
             interact: self.interact(player, &snapshot),
             spectate_slot: spectate.map_or(NONE, |p| p.slot),
         });
@@ -508,6 +605,10 @@ impl Replica {
 
     pub fn view_len(&self) -> usize {
         self.view_len
+    }
+
+    pub fn view_bytes(&self) -> &[u8] {
+        &self.view_buffer[..self.view_len]
     }
 
     pub fn los(&self, from: Vec3, to: Vec3) -> bool {

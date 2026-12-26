@@ -10,6 +10,8 @@ pub mod params;
 pub mod player;
 pub mod replica;
 pub mod round;
+pub mod shutters;
+pub mod tactics;
 pub mod weapon;
 pub mod wire;
 pub mod world;

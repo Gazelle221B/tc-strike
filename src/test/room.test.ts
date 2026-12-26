@@ -81,6 +81,7 @@ it('joins with a scoped transport, possesses a bot, then resumes Buy without a s
         game.set_epoch(epoch)
         for (const p of members) game.set_slot(p.slot, p.team, p.bot ? 2 : 1, 1)
         slot = s
+        return resumed
       },
       fallback: () => { game.free(); game = new Game(paramsJson, mapJson, seed, 0); slot = 0; setup() },
     }, seed, (value) => { info = value }, {
@@ -177,7 +178,7 @@ it('joins with a scoped transport, possesses a bot, then resumes Buy without a s
     expect(first.info.status).toBe('client')
     expect(first.info.localSlot).toBe(3)
     expect(first.info.humans).toBe(2)
-    expect(first.info.migration).toContain('ラウンドをやり直します')
+    expect(first.info.migration).toContain('Restarting the round')
     expect(sent.filter((p) => p.type === packet.join)).toHaveLength(joins)
     second.game.tick()
     second.game.tick()

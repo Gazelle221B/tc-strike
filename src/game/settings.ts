@@ -2,10 +2,10 @@ export const SETTINGS_KEY = 'tc-strike:settings:v1'
 
 export const defaultKeys = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space',
-  crouch: 'ControlLeft', walk: 'ShiftLeft', reload: 'KeyR', use: 'KeyE',
+  crouch: 'KeyZ', walk: 'ShiftLeft', reload: 'KeyR', use: 'KeyE',
   primary: 'Digit1', pistol: 'Digit2', blade: 'Digit3', buy: 'KeyB', autoBuy: 'KeyF',
-  previous: 'KeyQ', scoreboard: 'Tab', menu: 'Escape', ready: 'Space', fullscreen: 'F11',
-  fire: 'Mouse0', scope: 'Mouse2',
+  inspect: 'KeyI', previous: 'KeyQ', scoreboard: 'Tab', menu: 'Escape', ready: 'Space', fullscreen: 'F11',
+  fire: 'Mouse0', scope: 'Mouse2', scan: 'KeyC', veil: 'KeyV', anchor: 'KeyX',
 }
 
 export const hintIds = ['move', 'shoot', 'buy', 'walk', 'objective'] as const
@@ -18,6 +18,12 @@ export interface Settings {
   fov: number
   volume: number
   effectsVolume: number
+  radio: 'en' | 'ja' | 'off'
+  radioVolume: number
+  musicVolume: number
+  fields: boolean
+  clouds: boolean
+  performanceHud: boolean
   crosshairColor: string
   crosshairSize: number
   dynamicCrosshair: boolean
@@ -36,6 +42,7 @@ export function enemyHex(settings: Settings) {
 
 export const defaultSettings: Settings = {
   sensitivity: 2, scopeSensitivity: 1, invertY: false, fov: 74, volume: 0.8, effectsVolume: 1,
+  radio: 'en', radioVolume: 0.8, musicVolume: 0.5, fields: true, clouds: true, performanceHud: false,
   crosshairColor: '#eef0f4', crosshairSize: 6, dynamicCrosshair: true, enemyColor: 'red',
   shadows: true, renderScale: 1, botDifficulty: 'normal', name: 'Player', keys: defaultKeys, hintsDone: [],
 }
@@ -61,10 +68,10 @@ export function isBinding(code: string, action?: keyof Settings['keys']) {
 }
 
 export function keyLabel(code: string) {
-  if (code === 'Mouse0') return '左クリック'
-  if (code === 'Mouse2') return '右クリック'
-  if (code.startsWith('Mouse')) return 'マウス ' + (Number(code.at(-1)) + 1)
-  return code.replace(/^(?:Key|Digit)(?=.)/, '').replace(/Left$/, ' 左').replace(/Right$/, ' 右')
+  if (code === 'Mouse0') return 'LMB'
+  if (code === 'Mouse2') return 'RMB'
+  if (code.startsWith('Mouse')) return 'Mouse ' + (Number(code.at(-1)) + 1)
+  return code.replace(/^(?:Key|Digit)(?=.)/, '').replace(/Left$/, ' L').replace(/Right$/, ' R')
 }
 
 export function sanitizeSettings(value: unknown): Settings {
@@ -75,6 +82,13 @@ export function sanitizeSettings(value: unknown): Settings {
     const code = storedKeys[action]
     if (action !== 'menu' && typeof code === 'string' && isBinding(code, action)) keys[action] = code
   }
+  // Existing bindings take priority over newly introduced controls.
+  for (const gadget of ['inspect', 'scan', 'veil', 'anchor'] as const) {
+    if (!Object.keys(keys).some(k => k !== gadget && keys[k as keyof typeof keys] === keys[gadget])) continue
+    const spare = Array.from('GTHYUIJKLMNOPZQASWEDFRBCXV', key => 'Key' + key)
+      .find(code => !Object.values(keys).includes(code))
+    if (spare) keys[gadget] = spare
+  }
   const d = defaultSettings
   const name = typeof s.name === 'string' ? Array.from(s.name.trim()).slice(0, 16).join('') : ''
   return {
@@ -82,6 +96,10 @@ export function sanitizeSettings(value: unknown): Settings {
     scopeSensitivity: number(s.scopeSensitivity, 0.2, 2, d.scopeSensitivity),
     invertY: boolean(s.invertY, d.invertY), fov: number(s.fov, 60, 90, d.fov),
     volume: number(s.volume, 0, 1, d.volume), effectsVolume: number(s.effectsVolume, 0, 1, d.effectsVolume),
+    radio: s.radio === 'ja' || s.radio === 'off' ? s.radio : d.radio,
+    radioVolume: number(s.radioVolume, 0, 1, d.radioVolume),
+    musicVolume: number(s.musicVolume, 0, 1, d.musicVolume),
+    fields: boolean(s.fields, d.fields), clouds: boolean(s.clouds, d.clouds), performanceHud: boolean(s.performanceHud, d.performanceHud),
     crosshairColor: typeof s.crosshairColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.crosshairColor)
       ? s.crosshairColor : d.crosshairColor,
     crosshairSize: number(s.crosshairSize, 2, 16, d.crosshairSize),

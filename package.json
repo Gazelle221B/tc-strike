@@ -10,6 +10,10 @@
     "test": "vitest run",
     "test:rust": "cargo test -p cs-core",
     "smoke": "node scripts/smoke.mjs",
+    "test:browser": "node scripts/smoke.mjs --extended",
+    "test:showcase": "node scripts/showcase.mjs",
+    "test:rooms": "node scripts/rooms-smoke.mjs",
+    "test:mist": "node scripts/mist-qa.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

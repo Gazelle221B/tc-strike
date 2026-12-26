@@ -10,14 +10,31 @@ import { enemyHex } from '../game/settings'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
 import { Actors, ViewModel } from './actors'
+import { EquipmentStudio } from './studio'
+import type { Inspection } from '../ui/Armory'
 import { Effects } from './fx'
 import { addMap } from './world'
+import { Shutters } from './shutters'
+import { Operations, shutterHint } from '../game/operations'
+import type { Intel } from '../game/operations'
+import { CloudLayer } from './clouds'
+import { FieldRenderer } from './field'
+import type { FieldVisual } from './field'
+
+export interface ShotCamera { eye: Vec3; target: Vec3; fov?: number; lineup?: boolean }
+export interface FrameOptions {
+  camera?: ShotCamera
+  broadcast?: boolean
+  volumetric?: boolean
+  extraFields?: readonly FieldVisual[]
+}
+
 
 export type Backend = 'webgpu' | 'webgl2'
 const gpuMessages = {
-  'E-GPU-01': 'この環境は WebGPU に対応していません。',
-  'E-GPU-02': '利用できる GPU アダプターが見つかりません。',
-  'E-GPU-03': 'GPU レンダラーを初期化できません。',
+  'E-GPU-01': 'WebGPU is unavailable in this browser.',
+  'E-GPU-02': 'No compatible GPU adapter was found.',
+  'E-GPU-03': 'The graphics device could not be initialized.',
 }
 
 export class GpuError extends Error {
@@ -52,7 +69,10 @@ export class GameRenderer {
     let renderer: WebGPURenderer | undefined
     let device: GPUDevice | undefined
     try {
-      device = await adapter?.requestDevice()
+      // Enable timing only when available. Rendering never depends on timestamp support.
+      device = adapter?.features.has('timestamp-query')
+        ? await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] })
+        : await adapter?.requestDevice()
       renderer = new WebGPURenderer({ canvas, antialias: true, alpha: false, powerPreference, forceWebGL, device })
       let loss: string | undefined
       renderer.onDeviceLost = (info) => {
@@ -73,13 +93,21 @@ export class GameRenderer {
     }
   }
 
-  private readonly scene = new Scene()
+  readonly scene = new Scene()
   private readonly viewScene = new Scene()
   private readonly camera = new PerspectiveCamera(74, 1, 0.04, 160)
   private readonly viewCamera = new PerspectiveCamera(54, 1, 0.025, 10)
+  private readonly ops = new Operations()
+  private readonly clouds: CloudLayer
+  private readonly shutters: Shutters
+  private readonly fields: FieldRenderer
+  private readonly visuals: FieldVisual[] = []
+  shutterHits = 0
+  intel?: Intel
   private readonly actors: Actors
   private readonly effects: Effects
   private readonly model: ViewModel
+  private studio?: EquipmentStudio
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   private shotAt = -Infinity
   private damageAt = -Infinity
@@ -90,20 +118,25 @@ export class GameRenderer {
   private height = 0
   private scale = 0
 
-  private constructor(private readonly renderer: WebGPURenderer, private readonly canvas: HTMLCanvasElement,
+  private constructor(private readonly renderer: WebGPURenderer, readonly canvas: HTMLCanvasElement,
     private readonly settings: Settings, readonly backend: Backend, private readonly device?: GPUDevice) {
+    renderer.info.autoReset = false
     renderer.shadowMap.enabled = settings.shadows
     addMap(this.scene, true)
+    this.shutters = new Shutters(this.scene)
+    this.clouds = new CloudLayer(this.scene)
+    this.fields = new FieldRenderer(this.scene)
     this.actors = new Actors(this.scene, settings)
     this.viewScene.add(new HemisphereLight('#dfe8f0', '#4a5560', 2.5))
-    this.model = new ViewModel(this.viewScene)
+    this.model = new ViewModel(this.viewScene, this.actors.kit.material)
     this.effects = new Effects(this.scene, this.viewScene, enemyHex(settings), this.reduced)
   }
 
   private resize(fov: number) {
     const width = Math.max(1, this.canvas.clientWidth)
     const height = Math.max(1, this.canvas.clientHeight)
-    const scale = window.devicePixelRatio * this.settings.renderScale
+    // Bound MSAA buffers on high-DPI monitors, including ultrawide displays.
+    const scale = Math.min(window.devicePixelRatio, 2, Math.sqrt(8_294_400 / (width * height))) * this.settings.renderScale
     const resized = width !== this.width || height !== this.height || scale !== this.scale
     if (resized) {
       this.width = width
@@ -120,16 +153,69 @@ export class GameRenderer {
     }
   }
 
+  inspect(view: Inspection) {
+    this.resize(this.settings.fov)
+    this.studio ??= new EquipmentStudio(this.actors.kit, this.model)
+    this.studio.draw(this.renderer, this.width, this.height, view)
+  }
+
+  get stats() {
+    const { drawCalls, triangles } = this.renderer.info.render
+    return { width: this.canvas.width, height: this.canvas.height, drawCalls, triangles: Math.round(triangles),
+      effects: this.visuals.length, reduced: this.reduced, backend: this.backend,
+      clouds: this.clouds.active, baking: this.clouds.baking, timestamps: this.device?.features.has('timestamp-query') ?? false,
+      vendor: this.device?.adapterInfo?.vendor || 'undisclosed' }
+  }
+
+  /** Sample a single benchmark render pass. No queries or readbacks run during matches. */
+  timeGpu(draw: () => void): Promise<number | undefined> {
+    const backend = this.renderer.backend
+    if (!this.device?.features.has('timestamp-query') || !('trackTimestamp' in backend)) {
+      draw()
+      return Promise.resolve(undefined)
+    }
+    // The backend exposes this option at runtime. Its type declarations only list it on construction.
+    const previous = backend.trackTimestamp
+    backend.trackTimestamp = true
+    try {
+      draw()
+      return this.renderer.resolveTimestampsAsync()
+    } finally {
+      backend.trackTimestamp = previous
+    }
+  }
+
+  resetScene() {
+    this.resetShots()
+    this.model.reset()
+    this.actors.reset()
+    this.clouds.resetTime()
+    this.shutters.reset()
+    this.shutterHits = 0
+    this.ops.reset()
+    this.effects.reset()
+    this.damageAt = this.beepAt = this.blastAt = -Infinity
+    this.intel = undefined
+  }
+
+  project(point: Vec3) {
+    const p = new Vector3(...point).project(this.camera)
+    if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1) return undefined
+    return { left: (1 + p.x) * 50 + '%', top: (1 - p.y) * 50 + '%' }
+  }
+
   resetShots() {
     this.pendingShots.length = 0
     this.shotAt = -Infinity
   }
 
   draw(view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], now: number,
-    los: (from: Vec3, to: Vec3) => boolean, predictedShots: Float32Array) {
+    los: (from: Vec3, to: Vec3) => boolean, predictedShots: Float32Array, options: FrameOptions = {}) {
+    const director = options.camera
+    this.renderer.info?.reset()
     const ownSlot = view.header.localSlot
     const spectate = view.view.spectateSlot !== layout.none
-    const cameraSlot = spectate ? view.view.spectateSlot : ownSlot
+    const cameraSlot = director ? layout.none : spectate ? view.view.spectateSlot : ownSlot
     const player = view.players.find((p) => p.slot === cameraSlot)
     const scoped = !!(player && player.flags & layout.playerFlags.scoped)
     const weapon = player && player.hp > 0 ? player.weaponId : -1
@@ -150,9 +236,13 @@ export class GameRenderer {
     const shake = this.reduced ? 0 : 0.006 * Math.max(0, 1 - (now - this.blastAt) / 300)
     this.camera.rotation.set(look.pitch + view.view.recoilPitch * kick + hurt + shake * Math.sin(now / 13),
       look.yaw + view.view.recoilYaw * kick + shake * Math.cos(now / 19), 0, 'YXZ')
-    this.actors.update(view, cameraSlot, this.settings, now - this.beepAt < 140)
+    if (director) {
+      this.camera.position.set(...director.eye)
+      this.camera.lookAt(...director.target)
+    }
+    this.actors.update(view, cameraSlot, this.settings, now - this.beepAt < 140, now, options.broadcast, director?.lineup)
     this.renderer.shadowMap.enabled = this.settings.shadows
-    this.resize(effectiveFov(view, this.settings))
+    this.resize(director ? (director.fov ?? 58) : effectiveFov(view, this.settings))
     const muzzle = () => new Vector3(0.22, -0.17, -0.67).applyQuaternion(this.camera.quaternion).add(this.camera.position)
     while (this.pendingShots.length && now - this.pendingShots[0].at >= 500) this.pendingShots.shift()
     if (view.header.phase === layout.phase.buy) this.resetShots()
@@ -190,9 +280,22 @@ export class GameRenderer {
       if (event.kind === kinds.hitBody || event.kind === kinds.hitHead) this.effects.hit(event.position, now)
     })
     this.model.update(weapon, scoped, view, aim, now, this.shotAt, this.reduced)
-    this.effects.update(now, this.model.muzzle(weapon), !scoped, echoes, enemyHex(this.settings), this.camera, los)
+    const fields = this.visuals ?? []
+    fields.length = 0
+    const enemy = enemyHex(this.settings)
+    this.intel = this.ops?.read(view, events, enemy, fields, options.broadcast)
+    if (options.extraFields) fields.push(...options.extraFields)
+    this.shutters.update(view.header.flags, now, this.reduced)
+    this.shutterHits = director || spectate || options.broadcast || weapon <= 0 || view.header.phase === layout.phase.buy
+      ? 0 : shutterHint(this.camera.position.toArray(), this.camera.rotation.y, this.camera.rotation.x,
+        view.header.flags, fields, los)
+    this.effects.update(now, this.model.muzzle(weapon), !scoped && !director, echoes, enemy, this.camera, los,
+      (position, progress) => fields.push({ kind: 'echo', color: enemy, radius: 1.2, position, progress }))
+    this.clouds?.update(now, this.camera, this.settings.clouds, this.reduced)
+    this.fields?.update(now, this.camera, fields, options.volumetric ?? this.settings.fields, this.reduced)
     this.renderer.autoClear = true
     this.renderer.render(this.scene, this.camera)
+    if (director) return
     this.renderer.clearDepth()
     this.renderer.autoClear = false
     this.renderer.render(this.viewScene, this.viewCamera)
@@ -200,6 +303,10 @@ export class GameRenderer {
 
   dispose() {
     this.renderer.onDeviceLost = () => {}
+    this.clouds.dispose()
+    this.shutters.dispose()
+    this.studio?.dispose()
+    this.actors.dispose()
     const geometries = new Set<BufferGeometry>()
     const materials = new Set<Material>()
     const textures = new Set<Texture>()

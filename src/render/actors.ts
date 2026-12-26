@@ -1,6 +1,4 @@
-import {
-  BoxGeometry, CapsuleGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, Vector3,
-} from 'three/webgpu'
+import { DirectionalLight, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three/webgpu'
 import type { Scene } from 'three/webgpu'
 import { layout } from '../game/layout'
 import type { Aim } from '../game/session'
@@ -8,160 +6,217 @@ import type { GameView } from '../game/layout'
 import { enemyHex } from '../game/settings'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
-import { decodeAngles } from '../game/input'
+import { Operator, operatorKit } from './operator'
+import { Casings, cycleAction } from './cycle'
+import { buildWeapon, reach, support } from './armory'
+import { Forge, graphite, ink, ivory, orange, rubber, sides, silver, steel } from './armoryGeometry'
 
 const flags = layout.playerFlags
-const box = new BoxGeometry()
-const roles = [false, true] as const
-const crouchShapes = roles.map((crouched) => {
-  const { bodyRadius, bodyTopOffset, headOffset } = params.combat
-  const height = crouched ? params.move.crouchHeight : params.move.height
-  const bodyLength = height - bodyTopOffset - bodyRadius
-  return {
-    headY: height - headOffset, bodyY: bodyRadius + bodyLength / 2,
-    body: new CapsuleGeometry(bodyRadius, bodyLength, 6, 12),
-  }
-})
-const head = new SphereGeometry(params.combat.headRadius, 16, 12)
-const visor = new SphereGeometry(1, 12, 8)
 
-function part(parent: Group, material: MeshStandardMaterial, x: number, y: number, z: number,
-  w: number, h: number, d: number) {
-  const mesh = new Mesh(box, material)
-  mesh.position.set(x, y, z)
-  mesh.scale.set(w, h, d)
-  parent.add(mesh)
-  return mesh
+function charge() {
+  const g = new Forge(), lamp = new Forge()
+  const root = new Group()
+  g.plate(ink, 0, 79, 0, 392, 157, 254, 26, 0, 0, 18)
+  g.plate(graphite, 0, 86, 0, 381, 154, 257, 25, 0, 0, 14)
+  for (const s of sides) {
+    g.plate(orange, s * 139, 88, 0, 65, 176, 267, 15, 0, 0, 9)
+    g.plate(rubber, s * 139, 90, 0, 32, 180, 271, 9)
+    g.plate(steel, s * 139, 181, -32, 47, 11, 56, 4)
+    g.plate(ivory, s * 139, 101, -137, 21, 43, 5, 2)
+    g.tube(ink, 93, s * 130, 60, 11, s * 59)
+    g.tube(orange, 93, s * 136, 34, 8, s * 59)
+    g.span(orange, [s * 68, 171, 35], [s * 93, 209, 52], 11)
+    g.span(orange, [s * 93, 209, 52], [s * 147, 180, 72], 11)
+  }
+  g.plate(rubber, 0, 177, 0, 177, 47, 201, 10, 0, 0, 7)
+  g.plate(ink, 0, 202, -51, 149, 7, 72, 3)
+  for (let i = 0; i < 5; i++) lamp.plate(ivory, i * 24 - 48, 208, -51, 15, 5, 38, 2)
+  for (let i = 0; i < 12; i++) g.plate(i === 11 ? orange : silver, i % 4 * 32 - 48, 204, 7 + Math.floor(i / 4) * 31, 24, 9, 22, 3)
+  lamp.plate(ivory, 0, 101, 0, 43, 12, 263, 3)
+  const led = new MeshStandardMaterial({ color: '#3d6566', emissive: '#5dffdb' })
+  const housing = new Mesh(g.geometry(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }))
+  housing.castShadow = true
+  root.add(housing, new Mesh(lamp.geometry(), led))
+  root.scale.setScalar(0.001)
+  root.visible = false
+  return { root, led }
 }
 
 export class Actors {
-  private readonly models: Group[][]
-  private readonly ally = new MeshStandardMaterial({ color: '#2dd4bf', emissive: '#2dd4bf', emissiveIntensity: 0.35, fog: false })
-  private readonly enemy: MeshStandardMaterial
-  private readonly bomb = new Group()
-  private readonly led = new MeshStandardMaterial({ color: '#356453', emissive: '#8dfacf', emissiveIntensity: 0.2 })
-  private readonly gun = new MeshStandardMaterial({ color: '#232a34', metalness: 0.2, roughness: 0.65, fog: false })
+  readonly kit = operatorKit()
+  private readonly models = Array.from({ length: layout.maxSlots }, () => new Operator(this.kit))
+  private readonly bomb = charge()
+  private color = ''
 
   constructor(scene: Scene, settings: Settings) {
-    const color = enemyHex(settings)
-    this.enemy = new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, fog: false })
-    const caseMaterial = new MeshStandardMaterial({ color: '#282e36', roughness: 0.83 })
-    const straps = new MeshStandardMaterial({ color: '#777a7d', roughness: 0.76 })
-    part(this.bomb, caseMaterial, 0, 0.09, 0, 0.32, 0.18, 0.24)
-    for (const x of [-0.09, 0.09]) part(this.bomb, straps, x, 0.17, 0, 0.05, 0.045, 0.25)
-    part(this.bomb, this.led, 0.02, 0.19, -0.06, 0.065, 0.02, 0.04)
-    this.bomb.visible = false
-    scene.add(this.bomb)
-    this.models = Array.from({ length: layout.maxSlots }, () => Array.from({ length: 4 }, (_, index) => {
-      const def = (index & 2) !== 0
-      const shape = crouchShapes[index & 1]
-      const model = new Group()
-      const body = new Mesh(shape.body, this.ally)
-      body.position.y = shape.bodyY
-      const helmet = new Mesh(head, this.ally)
-      helmet.position.y = shape.headY
-      model.add(body, helmet)
-      if (def) {
-        const mask = new Mesh(visor, this.gun)
-        mask.position.set(0, shape.headY, -0.125)
-        mask.scale.set(0.125, 0.065, 0.065)
-        model.add(mask)
-      } else {
-        for (const x of [-0.17, 0.17]) {
-          const shoulder = part(model, this.ally, x, shape.headY - 0.32, 0, 0.18, 0.16, 0.27)
-          shoulder.rotation.z = Math.sign(x) * -0.2
-        }
-      }
-      part(model, this.gun, 0.15, shape.headY - 0.37, -0.235, 0.09, 0.1, 0.37)
-      model.traverse((object) => { object.castShadow = true })
-      model.visible = false
-      scene.add(model)
-      return model
-    }))
+    this.palette(settings)
+    scene.add(this.bomb.root, ...this.models.map(m => m.root))
   }
 
-  update(view: GameView, cameraSlot: number, settings: Settings, pulse: boolean) {
+  private palette(settings: Settings) {
     const color = enemyHex(settings)
-    this.enemy.color.set(color)
-    this.enemy.emissive.set(color)
+    if (this.color === color) return
+    this.color = color
+    for (const uniform of this.kit.uniforms) uniform.setEnemy(color)
+  }
+
+  dispose() {
+    for (const actor of this.models) actor.dispose()
+    for (const uniform of this.kit.uniforms) {
+      for (const geometry of [...uniform.ally, ...uniform.enemy]) geometry.dispose()
+    }
+    for (const weapon of this.kit.weapons) weapon.dispose()
+  }
+
+  reset() {
+    for (const actor of this.models) actor.reset()
+  }
+
+  update(view: GameView, cameraSlot: number, settings: Settings, pulse: boolean, now: number, broadcast = false, showcase = false) {
+    this.palette(settings)
     const { bombState, bombPosition } = view.header
-    this.bomb.visible = bombState === layout.bombState.dropped || bombState === layout.bombState.planted
-    if (this.bomb.visible) this.bomb.position.set(...bombPosition)
-    this.led.emissiveIntensity = pulse && bombState === layout.bombState.planted ? 2.8 : 0.18
-    const local = view.players.find((p) => p.slot === view.header.localSlot)
-    for (const variants of this.models) for (const model of variants) model.visible = false
+    this.bomb.root.visible = bombState === layout.bombState.dropped || bombState === layout.bombState.planted
+    if (this.bomb.root.visible) this.bomb.root.position.set(...bombPosition)
+    this.bomb.led.emissiveIntensity = pulse && bombState === layout.bombState.planted ? 2.8 : 0.31
+    const local = view.players.find(p => p.slot === view.header.localSlot)
+    let visible = 0
     for (const player of view.players) {
       if (player.slot === cameraSlot || !(player.flags & flags.alive)) continue
-      const isDef = Boolean(player.flags & flags.def)
-      const model = this.models[player.slot][Number(isDef) * 2 + Number(Boolean(player.flags & flags.crouched))]
-      const friendly = local && Boolean(local.flags & flags.def) === isDef
-      const material = friendly ? this.ally : this.enemy
-      for (const child of model.children) {
-        if (child instanceof Mesh && child.material !== this.gun) child.material = material
-      }
-      model.visible = true
-      model.position.set(...player.position)
-      model.rotation.y = decodeAngles(player.yaw, player.pitch).yaw
+      visible |= 1 << player.slot
+      const friendly = broadcast ? !(player.flags & flags.def) : !!local && !((local.flags ^ player.flags) & flags.def)
+      this.models[player.slot].pose(player, friendly, now, showcase)
     }
+    for (let i = 0; i < this.models.length; i++) if (!(visible & (1 << i))) this.models[i].root.visible = false
   }
 }
 
-const lengths = [0.32, 0.25, 0.46, 0.59, 0.72]
+const clamp = (n: number) => Math.min(1, Math.max(0, n))
 export class ViewModel {
   private readonly group = new Group()
-  private readonly models: Group[]
+  private readonly models: ReturnType<typeof buildWeapon>[]
   private readonly tip = new Vector3()
   private lastWeapon = -1
   private switchedAt = 0
   private lastFrame = 0
   private swayX = 0
   private swayY = 0
+  private readonly cases: Casings
+  private inspection = 0
+  private lastSeq = -1
+  private slashedAt = -Infinity
 
-  constructor(scene: Scene) {
-    const frame = new MeshStandardMaterial({ color: '#3c4858', metalness: 0.42, roughness: 0.58 })
-    const grip = new MeshStandardMaterial({ color: '#28313d', roughness: 0.87 })
-    const detail = new MeshStandardMaterial({ color: '#adb8c5', metalness: 0.55, roughness: 0.46 })
-    this.models = lengths.map((length, id) => {
-      const model = new Group()
-      const blade = id === 0
-      part(model, frame, 0, 0, -length * 0.3, 0.09, blade ? 0.04 : 0.075, length * 0.6)
-      part(model, detail, 0, 0.009, -length * 0.78, blade ? 0.047 : 0.033, blade ? 0.025 : 0.035, length * 0.44)
-      part(model, grip, 0, -0.059, 0.025, 0.08, 0.13, 0.09)
-      part(model, detail, 0, 0.047, -length * 0.46, 0.025, 0.025, 0.04)
-      if (id > 1) part(model, grip, 0, -0.058, -length * 0.31, 0.075, 0.11, 0.10)
-      if (id === 4) part(model, detail, 0, 0.075, -length * 0.21, 0.065, 0.05, 0.18)
-      model.visible = false
-      this.group.add(model)
-      return model
+  constructor(scene: Scene, finish: ReturnType<typeof operatorKit>['material']) {
+    this.models = reach.map((_, id) => {
+      const assembly = buildWeapon(id, finish)
+      assembly.model.visible = false
+      this.group.add(assembly.model)
+      return assembly
     })
-    scene.add(this.group)
+    this.cases = new Casings(scene, finish)
+    this.group.scale.setScalar(0.001)
+    const key = new DirectionalLight('#fff2d9', 2.4)
+    key.position.set(-3, 5, 2)
+    const rim = new DirectionalLight('#b7eaff', 2.1)
+    rim.position.set(2, 1, -4)
+    scene.add(this.group, key, rim)
+  }
+
+  // The inspection rack reuses the live first-person meshes without moving the game rig.
+  unheld(id: number) {
+    const { model, slide, clip } = this.models[id]
+    const weapon = new Group()
+    for (const part of [model.children[0], slide, clip]) {
+      if (!(part instanceof Mesh)) continue
+      const copy = new Mesh(part.geometry, part.material)
+      copy.name = part === slide ? 'action' : part === clip ? 'magazine' : 'frame'
+      weapon.add(copy)
+    }
+    return weapon
+  }
+
+  reset() {
+    if (this.models[this.lastWeapon]) this.models[this.lastWeapon].model.visible = false
+    this.lastWeapon = this.lastSeq = -1
+    this.switchedAt = this.slashedAt = -Infinity
+    this.lastFrame = this.swayX = this.swayY = this.inspection = 0
+    this.cases.reset()
   }
 
   update(weapon: number, scoped: boolean, view: GameView, aim: Aim,
     now: number, shotAt: number, reduced: boolean) {
+    const current = this.models[weapon]
+    const spectate = view.view.spectateSlot !== layout.none
+    const player = spectate ? view.players.find(p => p.slot === view.view.spectateSlot) : undefined
+    const seq = player?.shotSeq ?? view.local.shotCounter
     if (weapon !== this.lastWeapon) {
+      if (this.models[this.lastWeapon]) this.models[this.lastWeapon].model.visible = false
       this.switchedAt = this.lastWeapon < 0 ? -Infinity : now
       this.lastWeapon = weapon
-    }
-    this.group.visible = !scoped && weapon >= 0
-    for (const [id, model] of this.models.entries()) model.visible = id === weapon
-    const switchDip = reduced ? 0 : Math.max(0, 1 - (now - this.switchedAt) / 250)
-    const kick = reduced ? 0 : 0.03 * Math.max(0, 1 - (now - shotAt) / 80)
-    const bob = reduced ? 0 : 0.004 * Math.sin(now / 70) *
-      Math.min(1, Math.hypot(view.local.velocity[0], view.local.velocity[2]))
+      this.inspection = 0
+      this.slashedAt = -Infinity
+    } else if (weapon === 0 && seq !== this.lastSeq) this.slashedAt = now
+    this.lastSeq = seq
+    this.group.visible = !scoped && !!current
+    if (!current) { this.cases.reset(); return }
+    current.model.visible = true
+    const blade = weapon === 0, pistol = weapon === 1
+    const dip = reduced ? 0 : clamp(1 - (now - this.switchedAt) / 250) ** 2
+    const kick = reduced || blade || shotAt < this.switchedAt ? 0 : clamp(1 - (now - shotAt) / (weapon === 4 ? 235 : 103)) ** 2
+    const slash = reduced ? 0 : Math.sin(clamp((now - this.slashedAt) / 410) * Math.PI) ** 2
+    const stride = reduced || spectate ? 0 : clamp(Math.hypot(view.local.velocity[0], view.local.velocity[2]) / 4)
+    const bob = 0.006 * Math.sin(now / 66) * stride
     const reloadTime = (params.weapons[weapon]?.reloadSec ?? 0) * params.tickRate
-    const reload = reduced || view.local.reloadLeft === 0 || reloadTime === 0 ? 0 :
-      Math.sin(Math.PI * Math.min(1, view.local.reloadLeft / reloadTime)) * 0.17
-    const decay = Math.exp(-Math.max(0, now - this.lastFrame) / 65)
+    const cycle = reduced || !reloadTime ? 0 : spectate ? (player && player.flags & flags.reloading ? 0.5 : 0)
+      : view.local.reloadLeft ? clamp(1 - view.local.reloadLeft / reloadTime) : 0
+    const reload = Math.sin(Math.PI * cycle)
+    const extract = Math.sin(Math.PI * clamp((cycle - 0.18) / 0.57)) ** 2
+    const dt = Math.max(0, Math.min(100, now - this.lastFrame))
+    const decay = Math.exp(-dt / 65)
     this.lastFrame = now
-    this.swayX = reduced ? 0 : this.swayX * decay + Math.max(-0.035, Math.min(0.035, aim.swayX * 0.0004))
-    this.swayY = reduced ? 0 : this.swayY * decay + Math.max(-0.035, Math.min(0.035, aim.swayY * 0.0004))
-    this.group.position.set(0.21 + this.swayX * 0.2, -0.2 + bob - switchDip * 0.18 - reload + this.swayY * 0.2, -0.38 + kick)
-    this.group.rotation.set(-0.04 - switchDip * 0.25 - reload + this.swayY, this.swayX, reload * 2.4)
+    this.swayX = reduced ? 0 : Math.max(-0.055, Math.min(0.055, this.swayX * decay + aim.swayX * 0.00036))
+    this.swayY = reduced ? 0 : Math.max(-0.045, Math.min(0.045, this.swayY * decay + aim.swayY * 0.00032))
+    const age = shotAt < this.switchedAt ? Infinity : now - shotAt
+    if (current.slide) cycleAction(current.slide, weapon, age, !spectate && view.local.magPistol === 0, cycle, reduced)
+    if (current.clip) {
+      const take = clamp(Math.min(cycle / 0.18, (1 - cycle) / 0.25))
+      current.clip.position.set(-extract * 22, -extract * 219, extract * (pistol ? 36 : -36))
+      const dz = pistol ? 38 : support[weapon] - 137
+      current.weak.position.set(-15 * take, -(pistol ? 82 : weapon === 4 ? 42 : 79) * take, dz * take)
+        .add(current.clip.position)
+      current.weak.rotation.x = -take * 0.07
+    }
+    this.group.position.set((blade ? 0.191 : pistol ? 0.152 : 0.202) + this.swayX * 0.14 + stride * 0.007 * Math.cos(now / 132)
+      - slash * 0.27 - reload * 0.038, (blade ? -0.124 : pistol ? -0.119 : -0.179) + bob - dip * 0.22
+      - reload * 0.015 + this.swayY * 0.12 + kick * 0.008 + slash * 0.037,
+      (blade ? -0.402 : pistol ? -0.433 : -0.425) + kick * 0.046 - slash * 0.092)
+    this.group.rotation.set((blade ? 0.205 : 0.042) + this.swayY - dip * 0.54 + kick * (pistol ? 0.18 : 0.077)
+      + reload * 0.031 - slash * 0.34, (blade ? 0.53 : pistol ? 0.201 : 0.162) + this.swayX + reload * 0.18 + slash * 0.64,
+      (blade ? -0.62 : -0.047) - reload * 0.81 - dip * 0.38 - slash * 0.55)
+    // Let the player roll the lit side of the model into view. Never delay a shot or scope.
+    const cancel = spectate || scoped || cycle > 0 || age < 180 || now - this.slashedAt < 410
+    const look = aim.inspecting && !cancel && now - this.switchedAt > 200 ? 1 : 0
+    this.inspection = cancel || reduced ? look : this.inspection + (look - this.inspection) * (1 - Math.exp(-dt / (look ? 105 : 45)))
+    if (this.inspection > 0.002) {
+      const a = this.inspection
+      const turn = reduced ? 0 : Math.sin(now * 0.0017)
+      const { position: p, rotation: r } = this.group
+      p.x += ((blade ? 0.139 : pistol ? 0.117 : weapon === 2 ? 0.115 : 0.161) - p.x) * a
+      p.y += ((blade ? -0.015 : pistol ? -0.018 : -0.041) - p.y) * a
+      p.z += ((blade ? -0.35 : pistol ? -0.325 : weapon === 2 ? -0.462 : weapon === 3 ? -0.592 : -0.67) - p.z) * a
+      r.set(r.x + (0.105 - r.x) * a, r.y + (1.23 + 0.09 * turn - r.y) * a,
+        r.z + ((blade ? -0.16 : -0.25) + 0.15 * turn - r.z) * a)
+    }
+    if (blade) {
+      // The balance hand stays in camera space during the cut, with its own recovery arc.
+      current.weak.quaternion.copy(this.group.quaternion).invert()
+      current.weak.position.set(-0.204 - slash * 0.075, -0.163 - dip * 0.21 + bob * 0.7 - slash * 0.067, -0.43)
+        .sub(this.group.position).multiplyScalar(1000).applyQuaternion(current.weak.quaternion)
+    }
     this.group.updateMatrix()
+    this.cases.update(now, shotAt, weapon, this.group.matrix, reduced || scoped || blade || shotAt < this.switchedAt)
   }
 
   muzzle(weapon: number) {
-    return this.tip.set(0, 0.009, -(lengths[weapon] ?? 0.25)).applyMatrix4(this.group.matrix)
+    return this.tip.set(0, 12, -(reach[weapon] ?? 250)).applyMatrix4(this.group.matrix)
   }
 }

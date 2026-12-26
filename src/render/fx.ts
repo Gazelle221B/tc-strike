@@ -115,7 +115,10 @@ export class Effects {
     if (trail) this.traces[this.traceIndex++ % tracerCount] = { from, to, time: now }
     const surface = worldHit ? surfaceNormal(position) : undefined
     if (surface) {
-      this.impacts[this.impactIndex++ % decalCount] = { position: to, surface, time: now }
+      // A persistent wall decal would float in the aperture after the shutter gives way.
+      const panel = mapData.shutters?.some(({ min, max }) =>
+        position.every((v, i) => v >= min[i] - .012 && v <= max[i] + .012))
+      if (!panel) this.impacts[this.impactIndex++ % decalCount] = { position: to, surface, time: now }
       this.burst(to, now, new Color('#ffd49b'))
     }
     if (local) {
@@ -136,22 +139,31 @@ export class Effects {
     this.burst(new Vector3(...position), now, this.enemy)
   }
 
+  reset() {
+    this.flashAt = this.explosionAt = -Infinity
+    this.traces.fill(undefined)
+    this.impacts.fill(undefined)
+    this.bursts.fill(undefined)
+    for (const flash of this.remoteFlashes) flash.at = -Infinity
+  }
+
   private burst(position: Vector3, time: number, color: Color) {
     this.bursts[this.burstIndex++ % tracerCount] = { position, time, color }
   }
 
   update(now: number, muzzle: Vector3, showFlash: boolean, echoes: Echo[], enemyColor: string,
-    camera: PerspectiveCamera, los: (from: Vec3, to: Vec3) => boolean) {
+    camera: PerspectiveCamera, los: (from: Vec3, to: Vec3) => boolean, groundEcho?: (position: Vec3, progress: number) => void) {
     this.enemy.set(enemyColor)
     const eye = camera.position.toArray()
     let ring = 0
     for (const echo of echoes) {
       if (!echo.enemy || ring === this.echoes.length) continue
-      const mesh = this.echoes[ring++]
       const progress = Math.max(0, Math.min(1, (now - echo.at) / 900))
       const [x, y, z] = echo.position
       const beacon: Vec3 = [x, y + 1.05, z]
       const direct = los(eye, beacon)
+      if (direct && groundEcho) { groundEcho(echo.position, progress); continue }
+      const mesh = this.echoes[ring++]
       const radius = this.reduced ? 0.8 : Math.max(0.03, progress * 1.2)
       if (direct) {
         mesh.position.set(x, y + 0.016, z)

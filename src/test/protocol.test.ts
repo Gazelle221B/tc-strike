@@ -18,6 +18,58 @@ function ingress(gate: Protocol, from: string, raw: unknown, authority: Authorit
 }
 
 describe('I-25 protocol ingress', () => {
+  it('keeps both shutter states across the wire without accepting local view flags or impossible states', () => {
+    const { header: h, player: p, local: l } = layout
+    const snapshot = new Uint8Array(h.size + p.size + l.size)
+    snapshot.set([packet.snapshot, PROTO, 0, 1])
+    snapshot[h.roundNo] = 1
+    snapshot[h.bombSlot] = snapshot[h.size + p.size + l.primaryId] = layout.none
+    for (const phase of [layout.phase.buy, layout.phase.live, layout.phase.bombPlanted, layout.phase.roundEnd]) {
+      snapshot[h.phase] = phase
+      for (let flags = 0; flags < 256; flags++) {
+        snapshot[h.flags] = flags
+        const valid = phase === layout.phase.buy ? [0] : [0, 4, 8, 16, 20, 24, 32, 36, 40]
+        expect(!!new Protocol().receive('host', snapshot, client, 0)).toBe(valid.includes(flags))
+      }
+    }
+  })
+
+  it('uses the same button mask for input history and authoritative previous buttons', () => {
+    const gate = new Protocol()
+    const { header: h, player: p, local: l, input: i, buttons: b } = layout
+    const snapshot = new Uint8Array(h.size + p.size + l.size)
+    snapshot.set([packet.snapshot, PROTO, 0, 1])
+    snapshot[h.roundNo] = 1
+    snapshot[h.bombSlot] = snapshot[h.size + p.size + l.primaryId] = layout.none
+    const inputs = new Uint8Array(4 + 3 * i.size)
+    inputs.set([packet.input, PROTO, 3, 0])
+    for (let n = 0; n < 3; n++) inputs[4 + n * i.size + i.seq] = n + 1
+    for (const mask of [b.scan, b.veil, b.anchor, b.scan | b.veil | b.anchor | b.fire, 0x4000, 0x8000]) {
+      new DataView(inputs.buffer).setUint16(4 + i.size + i.buttons, mask, true)
+      new DataView(snapshot.buffer).setUint16(h.size + p.size + l.prevButtons, mask, true)
+      expect(Boolean(gate.receive('known', inputs, host, 0))).toBe(mask < 0x4000)
+      expect(Boolean(gate.receive('host', snapshot, client, 0))).toBe(mask < 0x4000)
+    }
+  })
+
+  it('validates deployments, contacts, destroyed and withdrawn anchors in mixed event batches', () => {
+    const gate = new Protocol()
+    const { eventKind: k, none } = layout
+    const receive = (kind: number, owner: number, target: number, arg = 0) => gate.receive('host',
+      Uint8Array.of(packet.events, PROTO, 2, 1, k.shot, 0, none, 1, ...new Uint8Array(8),
+        kind, owner, target, arg, ...new Uint8Array(8)), client, 0)
+    for (const kind of [k.scan, k.veil, k.anchor, k.reveal, k.disarm]) {
+      const target = kind === k.reveal ? 3 : none
+      expect(receive(kind, 0, target)).toBeDefined()
+      expect(receive(kind, none, target)).toBeUndefined()
+      expect(receive(kind, 0, target, 1)).toBeUndefined()
+    }
+    expect(receive(k.disarm, 0, 3)).toBeDefined()
+    expect(receive(k.reveal, 0, 0)).toBeUndefined()
+    expect(receive(k.reveal, 0, none)).toBeUndefined()
+    expect(receive(k.anchor, 0, 3)).toBeUndefined()
+  })
+
   it('drops invalid types, versions, sizes and binary fields before calling WASM', () => {
     const gate = new Protocol()
     const wasm = vi.fn()

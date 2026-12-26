@@ -1,6 +1,36 @@
 use wasm_bindgen::prelude::*;
 
-use crate::{math::Vec3, replica::Replica, wire, world::World};
+use crate::{map::Map, math::Vec3, replica::Replica, shutters::ShutterState, wire, world::World};
+
+/// Independent ray geometry for recorded views. No host or replica is involved.
+#[wasm_bindgen]
+pub struct PlaybackMap {
+    map: Map,
+}
+
+#[wasm_bindgen]
+impl PlaybackMap {
+    #[wasm_bindgen(constructor)]
+    pub fn new(map_json: &str) -> Result<PlaybackMap, JsError> {
+        let map = Map::from_json(map_json).map_err(|error| JsError::new(&error))?;
+        Ok(Self { map })
+    }
+
+    pub fn set_shutters(&mut self, flags: u8) -> bool {
+        let Some(state) = ShutterState::from_flags(flags) else {
+            return false;
+        };
+        if !state.fits(self.map.shutters.len()) {
+            return false;
+        }
+        self.map.set_shutter_state(state);
+        true
+    }
+
+    pub fn los(&self, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> bool {
+        self.map.los(Vec3::new(ax, ay, az), Vec3::new(bx, by, bz))
+    }
+}
 
 enum Role {
     Host(Box<World>),
@@ -44,6 +74,22 @@ impl Game {
         match &mut self.role {
             Role::Host(world) => world.set_solo(solo),
             Role::Client(_) => false,
+        }
+    }
+
+    /// Enables scan, veil and anchor. Accepted by a host during buy time only.
+    pub fn set_operations(&mut self, enabled: bool) -> bool {
+        match &mut self.role {
+            Role::Host(world) => world.set_operations(enabled),
+            Role::Client(_) => false,
+        }
+    }
+
+    /// Events describing every gadget deployed this round, for late joiners.
+    pub fn operations(&self) -> Vec<u8> {
+        match &self.role {
+            Role::Host(world) => world.operations(),
+            Role::Client(_) => Vec::new(),
         }
     }
 

@@ -35,6 +35,7 @@ pub struct Loadout {
     pub reload_left: u8,
     pub switch_left: u8,
     pub shot_counter: u16,
+    /// Ticks since the last gunshot. Blade swings are silent and do not count.
     pub since_shot: u16,
     pub spray: f32,
     pub scoped: bool,
@@ -285,9 +286,9 @@ pub fn step(
     let loadout = &mut player.loadout;
     if weapon.id != BLADE {
         loadout.active_ammo().mag -= 1;
+        loadout.since_shot = 0;
     }
     loadout.shot_counter = loadout.shot_counter.wrapping_add(1);
-    loadout.since_shot = 0;
     loadout.spray += 1.0;
     loadout.fire_cd = weapon.fire_interval_ticks;
     if loadout.scoped {

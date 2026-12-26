@@ -1,3 +1,5 @@
+> 本文は初期の設計記録です。現在のブラウザ版 ECHO PIER の起動方法、仕様、検証手順は [README](../README.md) と [Mist ネットワークデモ](mist-lab.md) を参照してください。
+
 # tc-strike 設計書 v1（Tauri 2 + Rust/WASM + Three.js WebGPU + mistlib-web）
 
 ワークスペースへのファイル作成・変更はしていません。npm 公開物と Tik-Choco 公開リポジトリを読んで前提を裏取りし、その結果が §0 です（確認用の tarball はセッションのスクラッチパッドにのみ展開）。Rust/cargo はこの環境に未導入のため、crate の版だけは未確認です。

@@ -18,19 +18,32 @@ export const layout = {
   bombState: { carried: 0, dropped: 1, planted: 2, defused: 3, exploded: 4 },
   team: { atk: 0, def: 1 }, winner: { none: 0, atk: 1, def: 2 },
   reason: { elimination: 1, time: 2, explosion: 3, defuse: 4 },
-  snapshotFlags: { view: 1, fastForward: 2 },
+  snapshotFlags: { view: 1, fastForward: 2, shutterMask: 60 },
   playerFlags: { alive: 1, def: 2, crouched: 4, grounded: 8, reloading: 16,
     scoped: 32, bot: 64, carrier: 128 },
   buttons: { forward: 1, back: 2, left: 4, right: 8, jump: 16, crouch: 32, walk: 64,
-    fire: 128, scope: 256, reload: 512, use: 1024 },
+    fire: 128, scope: 256, reload: 512, use: 1024, scan: 2048, veil: 4096, anchor: 8192 },
   weaponSelection: { none: 0, primary: 1, pistol: 2, blade: 3 },
   interact: { none: 0, plant: 1, defuse: 2, pickup: 3 },
   eventKind: { shot: 1, kill: 4, footstep: 5, land: 6, reloadStart: 7, dryFire: 8,
     plantStart: 10, planted: 12, defuseStart: 13, defused: 14, exploded: 15, bombBeep: 16,
-    bombDropped: 17, bombPicked: 18, phaseChange: 20, roundEnd: 21, hitBody: 64,
+    bombDropped: 17, bombPicked: 18, phaseChange: 20, roundEnd: 21,
+    scan: 22, veil: 23, anchor: 24, reveal: 25, disarm: 26, hitBody: 64,
     hitHead: 65, purchase: 66, buyDenied: 67 },
   none: 255,
 } as const
+
+/** Two bits each in the snapshot header: sealed, damaged, open. */
+export const shutterState = (flags: number, index: number) => (flags >>> (2 + 2 * index)) & 3
+export const validShutters = (flags: number) => shutterState(flags, 0) < 3 && shutterState(flags, 1) < 3
+
+/** Local views include a rendering trailer. Network snapshots contain only the physical shutter states. */
+export function validSnapshotFlags(flags: number, phase: number, view: boolean) {
+  const f = layout.snapshotFlags
+  const allowed = f.shutterMask | (view ? f.view | f.fastForward : 0)
+  return !(flags & ~allowed) && !!(flags & f.view) === view && validShutters(flags) &&
+    (phase !== layout.phase.buy || !(flags & f.shutterMask))
+}
 
 export type Vec3 = [number, number, number]
 
@@ -51,7 +64,7 @@ export function decodeView(dv: DataView) {
   const local = h.size + count * p.size
   const view = local + l.size
   if (dv.getUint8(h.type) !== layout.types.snapshot || dv.getUint8(h.proto) !== layout.proto ||
-      !(dv.getUint8(h.flags) & layout.snapshotFlags.view) || count > layout.maxSlots ||
+      !validSnapshotFlags(dv.getUint8(h.flags), dv.getUint8(h.phase), true) || count > layout.maxSlots ||
       dv.byteLength !== view + v.size) throw new Error('Invalid WASM view')
   return {
     header: {
@@ -106,3 +119,17 @@ export function decodeEvents(bytes: Uint8Array) {
 
 export type GameView = ReturnType<typeof decodeView>
 export type GameEvent = ReturnType<typeof decodeEvents>[number] & { source?: Vec3 }
+
+/** A shot endpoint is the impact. Keep the audible origin with the event before recording it. */
+export function isShot({ kind }: GameEvent) {
+  const k = layout.eventKind
+  return kind === k.shot || kind === k.hitHead || kind === k.hitBody
+}
+
+export function locateShots(view: GameView, events: GameEvent[]) {
+  for (const e of events) {
+    if (!isShot(e)) continue
+    const actor = view.players.find(p => p.slot === e.slotA)
+    if (actor) e.source = actor.position
+  }
+}

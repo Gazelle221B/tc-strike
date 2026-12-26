@@ -11,6 +11,7 @@ it('consumes delayed automatic shot confirmations individually without replaying
   const renderer: GameRenderer = Object.assign(Object.create(GameRenderer.prototype), {
     camera: new PerspectiveCamera(),
     actors: { update: vi.fn() },
+    shutters: { update: vi.fn() },
     effects: { shot, update: vi.fn() },
     model: { update, muzzle: vi.fn() },
     renderer: { shadowMap: {}, render: vi.fn(), clearDepth: vi.fn() },

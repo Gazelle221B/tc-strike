@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     map::Map,
     math::{cosf, sinf, yaw_radians, Vec3, DT},
-    params::MoveParams,
+    params::{MoveParams, NoiseParams},
     round::Team,
     weapon::Loadout,
 };
@@ -19,7 +19,10 @@ pub const FIRE: u16 = 1 << 7;
 pub const SCOPE: u16 = 1 << 8;
 pub const RELOAD: u16 = 1 << 9;
 pub const USE: u16 = 1 << 10;
-pub const BUTTON_MASK: u16 = (1 << 11) - 1;
+pub const SCAN: u16 = 1 << 11;
+pub const VEIL: u16 = 1 << 12;
+pub const ANCHOR: u16 = 1 << 13;
+pub const BUTTON_MASK: u16 = (1 << 14) - 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputCmd {
@@ -98,6 +101,34 @@ impl PlayerState {
 pub struct StepResult {
     pub distance: f32,
     pub land_speed: f32,
+}
+
+/// Adds a tick's travel to the running distance and counts the audible steps.
+pub(crate) fn footsteps(
+    player: &mut PlayerState,
+    cmd: InputCmd,
+    distance: f32,
+    max_speed: f32,
+    noise: &NoiseParams,
+) -> u32 {
+    let run = player.grounded
+        && player.crouch_ticks == 0
+        && !cmd.down(WALK | CROUCH)
+        && player.velocity.horizontal().length() > max_speed * noise.footstep_speed_frac;
+    let mut footsteps = 0;
+    if run {
+        player.footstep_distance += distance;
+        // At most one tick's finite travel contributes to the accumulator.
+        while player.footstep_distance >= noise.footstep_distance {
+            player.footstep_distance -= noise.footstep_distance;
+            footsteps += 1;
+            if footsteps == 16 {
+                player.footstep_distance %= noise.footstep_distance;
+                break;
+            }
+        }
+    }
+    footsteps
 }
 
 fn accelerate(velocity: &mut Vec3, wish: Vec3, speed: f32, accel: f32) {

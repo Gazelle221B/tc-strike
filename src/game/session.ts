@@ -4,11 +4,15 @@ import type { Member } from '../net/protocol'
 import { Sfx } from '../audio/sfx'
 import type { Backend } from '../render/renderer'
 import { decodeAngles, Input, lockPointer } from './input'
-import { decodeEvents, layout } from './layout'
+import { decodeEvents, isShot, layout, locateShots } from './layout'
 import type { GameEvent, GameView, Vec3 } from './layout'
 import { hintIds, saveSettings } from './settings'
 import type { HintId, Settings } from './settings'
 import { params } from './sim'
+import { operation } from './operations'
+import { Eliminations } from './highlights'
+import { ReelRecorder } from './reel'
+import type { Reel } from './reel'
 import type { LocalSim } from './sim'
 
 declare global {
@@ -19,9 +23,14 @@ declare global {
 
 export type Panel = 'none' | 'buy' | 'settings'
 export interface Echo { position: Vec3; at: number; enemy: boolean }
-export type Aim = Input['aim'] & { swayX: number; swayY: number }
+export type Aim = Input['aim'] & { swayX: number; swayY: number; inspecting?: boolean }
 
-const soloSeed = 0x4d495354
+/** Pin practice runs with ?seed=<u32>. Scorecards retain the actual seed. */
+export function practiceSeed(search = location.search) {
+  const value = new URLSearchParams(search).get('seed') ?? ''
+  return /^\d{1,10}$/.test(value) && Number(value) <= 0xffff_ffff
+    ? Number(value) : crypto.getRandomValues(new Uint32Array(1))[0]
+}
 const tickMs = 1000 / params.tickRate
 const maxSteps = 4
 const noPredictedShots = new Float32Array()
@@ -30,7 +39,7 @@ const { eventKind: kinds, playerFlags: flags } = layout
 const difficultyIndex = (settings: Settings) => ['easy', 'normal', 'hard'].indexOf(settings.botDifficulty)
 const botSlots = [1, 2, 3, 4, 5]
 
-type Draw = (view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], hint: HintId | undefined, now: number, predictedShots: Float32Array) => void
+type Draw = (view: GameView, aim: Aim, events: GameEvent[], echoes: Echo[], hint: HintId | undefined, now: number, predictedShots: Float32Array, chain: number) => void
 
 export function cameraPlayer(view: GameView) {
   const slot = view.view.spectateSlot === layout.none ? view.header.localSlot : view.view.spectateSlot
@@ -51,6 +60,13 @@ export function noiseRadius(event: GameEvent) {
 
 export class Session {
   private readonly room: Room
+  private readonly reel = new ReelRecorder()
+  private readonly streak = new Eliminations()
+  private networking = false
+  private clockActive = false
+  private hidden = false
+  private warmFrames = 3
+  private finished = false
   private readonly input: Input
   private readonly worker: Worker
   private readonly audio: Sfx
@@ -74,26 +90,30 @@ export class Session {
   private hint?: HintId
   private scoreboard = false
 
-  constructor(private readonly sim: LocalSim, private readonly canvas: HTMLCanvasElement, private readonly settings: Settings,
+  constructor(private readonly sim: LocalSim, private seed: number, private readonly canvas: HTMLCanvasElement, private readonly settings: Settings,
     backend: Backend, draw: Draw, onLock: (locked: boolean) => void, private readonly onPanel: (panel: Panel) => void,
     private readonly onScoreboard: (open: boolean) => void, onFatal: (error: unknown) => void,
-    onRoom: (info: RoomInfo) => void) {
+    onRoom: (info: RoomInfo) => void,
+    private readonly onResult: (view: GameView, reel: Reel | undefined, seed: number, continued: boolean) => void) {
     this.configureSolo()
     this.packet.set([layout.types.input, layout.proto, 1, 0])
     window.__tcStrike = { tick: 0, backend, phase: 'buy' }
     this.audio = new Sfx(settings, (from, to) => sim.game.los(...from, ...to))
     this.input = new Input(canvas, settings, (locked) => {
       if (locked) {
+        this.time = performance.now()
         this.started = true
         this.setPanel('none')
       } else {
         this.setScoreboard(false)
         if (this.started && this.panel === 'none') this.setPanel('settings')
       }
+      this.refreshClock()
       onLock(locked)
     }, (event) => this.routeKey(event))
+    let inRoom = false
     this.room = new Room({
-      hash: sim.game.content_hash(), name: () => this.settings.name,
+      hash: sim.game.content_hash(), currentSeed: () => this.seed, name: () => this.settings.name,
       view: () => sim.readView(this.localSlot, 1),
       possess: (slot, team, bot) => {
         const game = sim.game
@@ -103,6 +123,7 @@ export class Session {
       },
       snapshot: (slot) => sim.game.snapshot(slot),
       checkpoint: () => sim.game.checkpoint(),
+      operations: () => sim.game.operations(),
       input: (slot, bytes) => { sim.game.push_input(slot, bytes) },
       command: (slot, kind, arg) => { sim.game.command(slot, kind, arg) },
       applySnapshot: (bytes) => this.applySnapshot(bytes),
@@ -110,10 +131,15 @@ export class Session {
       becomeClient: (slot, seed) => this.becomeClient(slot, seed),
       becomeHost: (slot, seed, epoch, members, checkpoint) => this.becomeHost(slot, seed, epoch, members, checkpoint),
       fallback: () => this.fallback(),
-    }, soloSeed, onRoom, undefined, onFatal)
+    }, seed, info => {
+      this.networking = info.status !== 'offline' && info.status !== 'error'
+      this.refreshClock()
+      inRoom = info.status === 'host' || info.status === 'client' || info.status === 'migrating'
+      onRoom(info)
+    }, undefined, onFatal)
     const { signal } = this.listeners
     document.addEventListener('keyup', (event) => {
-      if (event.code === settings.keys.scoreboard) {
+      if (!this.hidden && this.started && event.code === settings.keys.scoreboard) {
         event.preventDefault()
         this.setScoreboard(false)
       }
@@ -121,7 +147,10 @@ export class Session {
     window.addEventListener('blur', () => this.setScoreboard(false), { signal })
     window.addEventListener('pagehide', () => this.room.dispose(), { signal, once: true })
     this.worker = new Worker(new URL('./pulse.worker.ts', import.meta.url), { type: 'module' })
+    window.addEventListener('resize', () => this.refreshView(), { signal })
+    document.addEventListener('visibilitychange', () => this.refreshClock(), { signal })
     this.worker.onmessage = () => {
+      if (!this.clockActive) return
       try {
         this.pulse(performance.now())
       } catch (error) {
@@ -132,33 +161,76 @@ export class Session {
     const frame = (now: number) => {
       try {
         this.animation = requestAnimationFrame(frame)
-        if (this.waitingForSnapshot) return
+        if (this.waitingForSnapshot || this.hidden) return
+        if ((!this.started || this.panel === 'settings') && this.panel !== 'buy' && !this.room.active && !this.events.length) {
+          if (this.warmFrames <= 0) return
+          this.warmFrames--
+        }
         const rate = this.rate()
         const view = sim.readView(this.localSlot, (this.accumulated * rate) / tickMs)
         const local = view.players.find((player) => player.slot === this.localSlot)
         const player = cameraPlayer(view)
         this.input.scoped = !!(local && local.flags & flags.scoped)
         if (local) this.input.setWeapon(local.weaponId)
-        const aim = { ...this.input.aim, swayX: this.input.mouseSway.x, swayY: this.input.mouseSway.y }
+        const aim = { ...this.input.aim, inspecting: this.input.inspecting, swayX: this.input.mouseSway.x, swayY: this.input.mouseSway.y }
         this.input.mouseSway.x = this.input.mouseSway.y = 0
+        const chain = this.streak.update(view, this.events)
         if (this.started && player) {
           const yaw = view.view.spectateSlot === layout.none ? aim.yaw : decodeAngles(player.yaw, player.pitch).yaw
           const ear: Vec3 = [player.position[0], player.position[1] + view.view.eyeHeight, player.position[2]]
           this.updateEchoes(view, player, now)
-          this.audio.frame(view, this.events, ear, yaw)
+          this.audio.frame(view, this.events, ear, yaw, chain)
+          this.reel.push(view, this.events)
         }
         draw(view, aim, this.events, this.echoes, this.hint, now,
-          this.client ? sim.game.take_predicted_shots() : noPredictedShots)
+          this.client ? sim.game.take_predicted_shots() : noPredictedShots, chain)
         this.events.length = 0
+        if (view.header.phase === layout.phase.matchEnd && this.started && !this.finished) {
+          this.finished = true
+          // A host waiting for friends keeps the invite open, even if every other slot is a bot.
+          const online = inRoom
+          this.onResult(view, this.reel.finish(), this.seed, online)
+          if (!online) {
+            this.started = false
+            this.setPanel('none')
+            this.setScoreboard(false)
+            this.suspend(true)
+            if (document.pointerLockElement === this.canvas) document.exitPointerLock()
+            void this.room.disconnect()
+          }
+        } else if (view.header.phase === layout.phase.buy) this.finished = false
       } catch (error) {
         onFatal(error)
       }
     }
     this.animation = requestAnimationFrame(frame)
-    this.room.open()
   }
 
-  join(code: string) { this.room.open(code) }
+  get contentHash() { return this.sim.game.content_hash() }
+  get metrics() { return this.room.metrics() }
+  host() { void this.room.open() }
+  join(code: string) { void this.room.open(code, { as: 'client' }) }
+  leave() { void this.room.disconnect() }
+
+  /** Give the shared canvas to the director, replay viewer or drill. */
+  suspend(hidden: boolean) {
+    this.hidden = hidden
+    this.input.enabled = !hidden
+    this.refreshClock()
+    this.warmFrames = 2
+  }
+
+  toLobby() {
+    this.started = this.finished = false
+    const previous = this.sim.game
+    this.leave()
+    if (previous === this.sim.game) this.fallback()
+    this.setPanel('none')
+    this.setScoreboard(false)
+    this.suspend(false)
+    this.audio.reset()
+    this.hint = undefined
+  }
 
   private configureSolo() {
     const game = this.sim.game
@@ -171,6 +243,10 @@ export class Session {
 
   private swapGame(slot: number, seed: number, client: boolean) {
     const game = this.sim.reset(seed, client ? 1 : 0)
+    this.reel.clear()
+    this.streak.clear()
+    this.seed = seed
+    this.warmFrames = 2
     this.waitingForSnapshot = this.client = client
     this.localSlot = slot
     this.tick = this.seq = this.accumulated = 0
@@ -186,18 +262,17 @@ export class Session {
 
   private becomeHost(slot: number, seed: number, epoch: number, members: Member[], checkpoint?: Uint8Array) {
     const game = this.swapGame(slot, seed, false)
-    if (checkpoint) game.resume(checkpoint)
+    if (checkpoint && !game.resume(checkpoint)) return false
     game.set_epoch(epoch & 0xff)
     game.set_online()
-    for (const member of members) {
-      if (!game.set_slot(member.slot, member.team, member.bot ? 2 : 1, difficultyIndex(this.settings)))
-        throw new Error('Failed to restore the room roster')
-    }
+    const difficulty = difficultyIndex(this.settings)
+    if (!members.every((member) => game.set_slot(member.slot, member.team, member.bot ? 2 : 1, difficulty))) return false
     this.syncView(this.sim.readView(slot, 1), true)
+    return true
   }
 
   private fallback() {
-    this.swapGame(0, soloSeed, false)
+    this.swapGame(0, practiceSeed(), false)
     this.configureSolo()
     this.syncView(this.sim.readView(0, 1), true)
   }
@@ -232,8 +307,9 @@ export class Session {
       kind === kinds.phaseChange || kind === kinds.purchase || kind === kinds.buyDenied ||
       (kind >= kinds.plantStart && kind <= kinds.bombPicked)
     const events = decodeEvents(bytes).filter((e) => {
+      // EventInbox deduplicates tool history against checkpoint round and timestamp.
       const age = (this.tick - e.tickLo) & 0xffff
-      return age <= 16 || age >= 0x8000 || essential(e.kind)
+      return age <= 16 || age >= 0x8000 || essential(e.kind) || operation(e.kind)
     })
     this.present(events)
   }
@@ -253,8 +329,10 @@ export class Session {
   }
 
   closeBuy() {
-    if (this.panel === 'buy') this.setPanel('none')
+    if (this.panel === 'buy') this.setPanel(this.started && !this.input.locked ? 'settings' : 'none')
   }
+
+  refreshView() { this.warmFrames = 2 }
 
   updateSettings() {
     if (this.client) return
@@ -271,6 +349,8 @@ export class Session {
   private setPanel(panel: Panel) {
     if (panel === this.panel) return
     this.panel = panel
+    this.refreshView()
+    this.refreshClock()
     this.setScoreboard(false)
     this.onPanel(panel)
   }
@@ -287,7 +367,7 @@ export class Session {
     const code = event.code
     if (this.panel === 'settings') return false
     if (this.panel === 'buy') {
-      if (code === keys.buy) {
+      if (code === keys.buy || code === keys.menu) {
         if (!event.repeat) this.closeBuy()
       } else if (code === keys.autoBuy) {
         if (!event.repeat) this.autoBuy()
@@ -364,7 +444,7 @@ export class Session {
     const b = layout.buttons
     const input = view.local.prevButtons
     if (input & (b.forward | b.back | b.left | b.right)) this.finishHint('move')
-    if (input & b.fire) this.finishHint('shoot')
+    if (input & b.fire || this.events.some(e => e.kind === kinds.shot && e.slotA === this.localSlot)) this.finishHint('shoot')
     if (input & b.walk) this.finishHint('walk')
     if (input & b.use) this.finishHint('objective')
   }
@@ -392,13 +472,7 @@ export class Session {
   private rate() { return this.sim.game.fast_forward() ? 4 : 1 }
 
   private present(events: GameEvent[]) {
-    const hasSources = events.some((e) => e.kind === kinds.shot || e.kind === kinds.hitBody || e.kind === kinds.hitHead)
-    const view = hasSources && !this.waitingForSnapshot ? this.sim.readView(this.localSlot, 1) : undefined
-    for (const event of events) {
-      if (event.kind === kinds.shot || event.kind === kinds.hitBody || event.kind === kinds.hitHead) {
-        event.source = view?.players.find((p) => p.slot === event.slotA)?.position
-      }
-    }
+    if (!this.waitingForSnapshot && events.some(isShot)) locateShots(this.sim.readView(this.localSlot, 1), events)
     this.events.push(...events)
     if (this.events.length > 256) this.events.splice(0, this.events.length - 256)
   }
@@ -410,9 +484,20 @@ export class Session {
     }
   }
 
+  private refreshClock() {
+    // A joining client, migrating room or lone host still needs the network clock.
+    const active = this.networking || (this.started && !this.hidden && !document.hidden && this.panel !== 'settings')
+    if (active === this.clockActive) return
+    this.clockActive = active
+    this.accumulated = 0
+    this.time = performance.now()
+    this.worker.postMessage(active)
+  }
+
   private pulse(now: number) {
     this.room.update(now)
-    if ((!this.started && !this.room.active) || this.room.isMigrating || (this.client && !this.room.isClient)) {
+    if (((!this.started || this.hidden || document.hidden || this.panel === 'settings') && !this.room.active) ||
+        this.room.isMigrating || (this.client && !this.room.isClient)) {
       this.time = now
       this.accumulated = 0
       return

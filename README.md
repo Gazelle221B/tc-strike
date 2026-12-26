@@ -1,95 +1,114 @@
-# tc-strike
+# ECHO PIER
 
-Mist Yard を舞台に、攻撃側と防衛側が 3 対 3 で設置・解除を争うタクティカル FPS です。足音や銃声が波紋になる「ミストエコー」で音が見えます。走ると早く移動できますが、位置を読まれやすくなります。起動後すぐにボットと対戦でき、同じ部屋コードで友人と P2P 対戦できます。
+**[ブラウザで遊ぶ](https://gazelle221b.github.io/tc-strike/)**　·　[決勝ラウンドを観る](https://gazelle221b.github.io/tc-strike/#decider)　·　[装備を見る](https://gazelle221b.github.io/tc-strike/#armory)　·　[射撃場](https://gazelle221b.github.io/tc-strike/#range)　·　[技術デモとベンチマーク](https://gazelle221b.github.io/tc-strike/#lab)
 
-## ダウンロード（Windows x64）
+[![ECHO PIER 公式ロビー。ヘルメットをかぶった隊員と霧港のクレーン。背景はAI生成イラスト](public/media/echo-pier.jpg)](https://gazelle221b.github.io/tc-strike/)
 
-**[最新版をダウンロード](https://github.com/Gazelle221B/tc-strike/releases/latest)** — 遊ぶだけなら Rust や Node.js のインストールもビルドも不要です。
+**Every sound leaves a trace.** 港湾ターミナル「Mist Yard」で、足音と銃声が波紋になる 3 対 3 のタクティカル FPS です。音を消して B トンネルに回り込むか、A ゲートのシャッターを撃ち抜いて別の射線を作るか。自分の立てた音も、相手の判断材料になります。
 
-- `*_x64-setup.exe` — インストーラー（通常はこちら）
-- `*_x64_en-US.msi` — MSI インストーラー
-- `*_x64-portable.exe` — インストール不要の実行ファイル。Microsoft Edge WebView2 Runtime が必要です（Windows 11 は標準搭載）
+インストールやアカウント登録は不要です。対戦にはキーボードとマウスを使います。観戦と展示はタップでも操作できます。ゲームの表示は英語で、無線は英語・日本語・オフから選べます。
 
-コード署名をしていないため、初回起動時に Windows SmartScreen の警告が出ることがあります。ファイルは GitHub Actions でビルドしており、`SHA256SUMS.txt` のハッシュと照合できます。
+## 最初の試合
 
-## 技術スタック
+1. **Play solo** で自分とボット 5 人の試合が始まります。ブラウザのマウスキャプチャを許可してください。購入をゆっくり試すには、ロビーで先に **Buy menu** を開きます。
+2. 攻撃側は A / B のどちらかで爆弾を持って **E** を 3.2 秒押し、起爆まで 40 秒守ります。防衛側は 100 秒間設置を阻止するか、設置後に爆弾のそばで **E** を 6 秒押して解除します。設置後は攻撃側を倒し切っても解除が必要です。
+3. 6 ラウンド終了後に攻守を交代します。先に 7 ラウンド取ると勝利です。[Field Guide](https://gazelle221b.github.io/tc-strike/#guide) には両サイトのルートと装備の使い方があります。
 
-- **UI とビルド** — Preact、TypeScript、Vite。HUD は Tik-Choco の `tc-space` のダークテーマ用デザイントークンを使用。
-- **描画** — Three.js の `WebGPURenderer`。WebGPU を利用できない環境ではエラー画面から WebGL2 互換モードを選択できます。
-- **ゲームのシミュレーション** — Rust の `cs-core` を WebAssembly にコンパイル。ソロ対戦と P2P 対戦で共用します。
-- **P2P** — Tik-Choco の `@tik-choco/mistlib-web` 0.3.0 と `@tik-choco/mistlib` 0.7.1。
-- **デスクトップ** — Tauri 2 と Windows の WebView2。アプリ独自の IPC コマンドは 0 個です。
-
-## 操作
-
-| キー | 操作 |
+| 操作 | 初期設定 |
 | --- | --- |
-| ゲーム画面の開始ボタン、マウス | マウスをロックして開始、視点操作 |
-| W / A / S / D | 移動 |
-| Space | ジャンプ。購入フェーズでは準備完了 |
-| 左 Ctrl / 左 Shift | しゃがむ / 歩く |
-| 左クリック / 右クリック | 射撃 / 対応武器のスコープ |
-| R / E | リロード / 使用（設置・解除など） |
-| 1 / 2 / 3 / Q | 主武器 / ピストル / ナイフ / 直前の武器 |
-| B / F | 購入メニュー / おすすめ購入（購入フェーズ） |
-| Tab / Esc | スコアボード / マウスロック解除・設定 |
-| F11 | 全画面の切り替え |
+| 移動、歩行、しゃがみ | W A S D ・ 左 Shift ・ Z |
+| ジャンプ、購入中の準備完了 | Space |
+| 射撃、対応武器のスコープ、リロード | 左クリック ・ 右クリック ・ R |
+| 主武器、ピストル、ナイフ、直前の武器 | 1 ・ 2 ・ 3 ・ Q |
+| 武器を手元で見る | I 長押し |
+| 設置、解除 | E 長押し |
+| 購入、おすすめ購入 | B ・ F |
+| スコアボード、設定、全画面 | Tab 長押し ・ Esc ・ F11 |
 
-キー割り当ては設定画面から変更できます。Esc は固定です。
+**C / Pulse Scan** は、走った相手や銃を撃った相手を 3 回の走査で探します。**V / Veil** は 6 秒間視界を遮り、弾は通します。**X / Anchor** は敵の動きを検知します。静かに歩くか撃ち壊して対処できます。装備は各ラウンドに 1 個ずつ。黄灯のある **A Gate** と **North Arch** は、2 発で銃眼が開きます。両側から弾や装備を通せます。人は通れません。
 
-## 開発とテスト
+![A Long からシャッターを狙う P-9。中央下に必要な命中数が表示されます](docs/media/a-gate.jpg)
 
-ソースからビルドする場合の手順です。Rust のビルドは `target/` に数 GB 使うことがあります。不要になったら `cargo clean` で削除できます。
+**Settings** では感度、視野角、キー、照準、敵の色、ボットの難易度、音量、画質を変えられます。ソロは設定を開くと一時停止します。オンラインでは試合が続きます。
 
-Node.js 22.12 以上の 22 系、pnpm 9、Rust stable、`wasm32-unknown-unknown` ターゲット、`wasm-pack` が必要です。Windows のデスクトップ開発には MSVC の C++ ビルドツールと Microsoft Edge WebView2 Runtime が必要です。
+## 装備を見る
 
-Windows PowerShell では、Rust コマンドの実行前に Cargo の bin を PATH に追加してください。
+[Armory](https://gazelle221b.github.io/tc-strike/#armory) では **Operators** から隊員 6 人と手に持たせる武器を選べます。**Weapons** に切り替えると、一人称と同じモデルをドラッグで回転、ホイールやピンチで 240% まで拡大できます。銃の **Action view** をオンにすると可動部が開き、マガジンも見えます。
 
-```powershell
-$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-```
+試合や射撃場で **I** を押し続けると、武器を横に傾けて眺められます。射撃・照準・リロードですぐに通常の構えに戻ります。この操作は移動や弾道に影響しません。
+
+[![Keel の装備と Halcyon](docs/media/armory.jpg)](https://gazelle221b.github.io/tc-strike/#armory)
+[![Halcyon の Action view](docs/media/halcyon.jpg)](https://gazelle221b.github.io/tc-strike/#armory)
+
+## 観戦とリプレイ
+
+[Showmatch](https://gazelle221b.github.io/tc-strike/#showmatch) は 6 人のボットによる実時間の試合です。[Decider](https://gazelle221b.github.io/tc-strike/#decider) では同じ試合を 6 対 6 の第 13 ラウンドまで進め、再生ボタンを待ちます。シード 2619 の試合を別のシミュレーションで先読みし、交戦前にカメラを切り替えます。通常速度または 0.5 倍速では英語実況も入ります。
+
+- **Next play** または **N** で次の見せ場、**1〜6** で個別視点、**0** で自動カメラ、**Sky** で俯瞰に切り替えます。**H** は配信用の表示切り替えです。
+- 試合後の **Match report → Watch replay** では最終ラウンドの直近最大 20 秒を再生できます。**Key plays** からキルや解除の直前に移動できます。左右キーは 1 秒送り・戻しです。
+- **Save JSON** で記録を保存し、[Replays](https://gazelle221b.github.io/tc-strike/#replays) から読み込めます。署名では保存後の変更を検出できます。プレイヤーの本人確認や試合の公正さは保証しません。ファイルには表示名、プレー情報と端末の公開鍵が入り、同じ鍵で保存した試合は関連付けられます。
+
+[![決勝ラウンドでの 3 人抜き。実際の試合映像からのキャプチャ](docs/media/ace.jpg)](https://gazelle221b.github.io/tc-strike/#decider)
+
+## 友人と対戦する
+
+**Multiplayer → Create room** で部屋を作り、**Copy invite link** か 5 文字のコードを相手に渡します。参加者は **Join room** を押します。リンクを開くだけでは接続しません。空席はボットが補充します。同じバージョンで遊んでください。
+
+公開 Nostr リレーで相手を探し、Tik-Choco の MistLib で WebRTC 接続します。ルームコードはパスワードではありません。接続先にネットワークアドレスが伝わることがあります。TURN は使用しないため、回線によっては接続できません。ホストが離脱すると別の端末が試合を引き継ぎます。最後に共有できたチェックポイントまで進行が戻る場合があります。
+
+ホストが判定を行い、参加端末にも全員の位置などが届くため、信頼できる参加者向けです。専用サーバー、公式ランク、対チート保証はありません。
+
+## Proving ground
+
+| 展示 | 何を測るか |
+| --- | --- |
+| [Rendering](https://gazelle221b.github.io/tc-strike/#rendering) | 同じ試合、4 カメラ、各 576 フレームで SDF レイマーチングとメッシュを比較。先に動かす方式を選べます。 |
+| [Simulation](https://gazelle221b.github.io/tc-strike/#simulation) | 各 Worker で 786,432 tick の Rust/WASM 対戦を実行。独立した再実行と状態ハッシュを照合します。 |
+| [Mist network](https://gazelle221b.github.io/tc-strike/#mist) | 1 ブラウザ内の 2〜6 ノードを WebRTC で接続。通信量、入力確認時間、ホスト交代、再参加を計測します。 |
+| [Sound stage](https://gazelle221b.github.io/tc-strike/#sound) | ゲーム内の 12 音源をスペクトログラムで確認。音源と聴き手を移動して、距離や壁による変化も試せます。 |
+
+描画とシミュレーションと通信の計測結果は JSON で保存できます。描画中はタブを前面に保ち、同じ解像度と設定で比較してください。フレーム間隔にはディスプレイの更新周期も影響します。対応 GPU のタイムスタンプは一部の描画パスの計測です。OS の視差効果の軽減が有効なときはメッシュのみを測定します。通信展示の数値は端末内の値です。詳しくは [Mist の検証手順](docs/mist-lab.md) を参照してください。
+
+## 実装
+
+- **Rust / WASM**　64 Hz の [cs-core](crates/cs-core/src) が移動、武器、経済、ボット、装備、判定を担当します。[マップ](crates/cs-core/maps/de_mist.json) と [ルール](crates/cs-core/params/default.json) はゲームと各展示で共有します。
+- **Three.js / TSL**　WebGPU を優先し、起動できない場合は自動で WebGL2 を試します。[WebGL2 を明示して開く](https://gazelle221b.github.io/tc-strike/?renderer=webgl2)こともできます。建物や武器はメッシュ、煙・探知波・音の軌跡などは [領域を絞ったレイマーチング](src/render/fieldShaders.ts) を使います。遠距離や表示数に応じて処理を減らし、空は [Worker で雲の密度と光を計算](src/render/cloudBake.worker.ts) します。
+- **Mist**　`@tik-choco/mistlib-web` 0.3.0 と `@tik-choco/mistlib` 0.7.1。ライブ対戦と端末内の展示で同じ [Room](src/net/room.ts) と通信プロトコルを使用します。
+- **Preact / Web Audio**　HUD、観戦、リプレイ、ミキサーは端末内で動作します。ゲーム中に生成 AI への接続はありません。
+
+## 開発と検証
+
+Node.js 22.12 以上の 22 系、pnpm 9.15.9、Rust stable と wasm-pack 0.15.1 を使用します。クリーンなチェックアウトでは先に WASM を生成します。
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-pack --locked
+cargo install wasm-pack --version 0.15.1 --locked
 pnpm install --frozen-lockfile
 pnpm wasm
 pnpm dev
 ```
 
-ブラウザで `http://localhost:5173` を開きます。新規チェックアウトでは `pnpm dev`、`pnpm test`、`pnpm tauri dev` の前に `pnpm wasm` を実行してください。
+`http://localhost:5173/` で起動します。ソロのシードは毎回変わります。`?seed=1296651092` のように 32 ビット符号なし整数を指定すると固定できます。
 
 ```sh
+cargo fmt --all -- --check
+cargo clippy -p cs-core --all-targets -- -D warnings
 cargo test -p cs-core
 pnpm test
 pnpm build
-pnpm smoke
+pnpm test:browser
+pnpm test:browser --channel chrome --webgl
+pnpm test:showcase --bench --cast
+pnpm test:rooms --recovery
+pnpm test:mist --peers 6 --build --rush
 ```
 
-`pnpm build` は WASM の生成、型チェック、Web ビルドを実行します。`pnpm smoke` は Microsoft Edge を起動する Playwright のスモークテストです。操作できるデスクトップ環境と Edge が必要です。
+`pnpm build` は WASM 生成、型検査、Web ビルドを実行します。操作・観戦テストは Edge または Chrome とハードウェアアクセラレーションを使用します。Mist 展示の検証には `pnpm exec playwright install chromium` で用意した Chromium が必要です。部屋のテストはローカルシグナリングを注入した専用ビルドで行い、公開リレーには接続しません。`pnpm smoke --shots` の撮影用シーンは専用ビルドにだけ含まれます。
 
-## Windows デスクトップ
+`main` の Web CI が成功すると [GitHub Actions](.github/workflows/ci.yml) が `dist/` を GitHub Pages に配信します。リポジトリ名と内部パッケージ名は既存の `tc-strike` を維持しています。旧設計書は [こちら](docs/design.md) です。
 
-```sh
-pnpm tauri dev
-cargo check --manifest-path src-tauri/Cargo.toml
-pnpm tauri build
-```
+Windows 用の Tauri 2 ラッパーも残しています。別途 MSVC の C++ ビルドツールと WebView2 が必要です。`pnpm tauri dev` で開発、`pnpm tauri build` でローカルビルドできます。タグから作成した過去の Windows リリースはブラウザ版と内容が異なる場合があります。
 
-`pnpm tauri build` は Web アセットを組み込んだ `target/release/tc-strike.exe` と、`target/release/bundle/` 以下のインストーラーを生成します。インストーラーの作成に失敗した環境では、`pnpm tauri build --no-bundle` で実行ファイルを生成できます。
+## 制作クレジット
 
-### リリース
-
-`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`package.json` のバージョンを揃えて `main` に入れ、同じ番号のタグを push すると、GitHub Actions がビルドして Release に添付します。
-
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-## v1 の制約と信頼前提
-
-- P2P は信頼できる友人間のプレイを想定しています。参加者は同じリリースを使用してください。
-- ホストが試合を進行します。スナップショットには全員の位置が含まれるため、改造クライアントは壁の向こうの位置も読み取れます。ホスト移行用のチェックポイントには全員の資金が含まれ、送信者 ID（`fromId`）の真正性は mistlib に依存します。
-- TURN は利用せず、一部のネットワーク環境では接続できないことがあります。ランク対戦や強化されたチート対策は v1 の対象外です。
-- マップは Mist Yard のみで、キーボードとマウスを前提とします。チャット、ボイス、モバイル操作は v1 の対象外です。
+**Built with [Fish Audio](https://fish.audio)** · Drama 3 の無線・英語実況。観戦音楽は [ACE Music](https://acemusic.ai) v1 Flash。メニュー音楽と効果音素材は OpenAI Sound を使用しました。イラストと音源には本作用の AI 生成素材を含みます。[音源とアートの詳細・参考プロジェクト](CREDITS.md)

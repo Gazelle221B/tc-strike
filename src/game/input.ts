@@ -28,6 +28,7 @@ export function mouseAngles(yaw: number, pitch: number, dx: number, dy: number, 
 }
 
 const movement = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'walk', 'reload', 'use'] as const
+const gear = ['scan', 'veil', 'anchor'] as const
 
 export function buttonMask(keys: ReadonlySet<string>, mouse: ReadonlySet<number>, bindings: Settings['keys']) {
   let mask = 0
@@ -77,16 +78,25 @@ export class Input {
   private readonly keys = new Set<string>()
   private readonly mouse = new Set<number>()
   private readonly listeners = new AbortController()
+  // Preserve a short press entirely between worker ticks. Hold-to-use is never repeated.
+  private readonly pulses: number[] = []
+  private taps = 0
   private yaw = 0
   private pitch = 0
   private selection: number = layout.weaponSelection.none
   private previous: number = layout.weaponSelection.pistol
   private weapon: number = layout.weaponSelection.pistol
   get mouseSway() { return this.sway }
+  // Inspection is purely local. Holding it never changes the input packet or the aim.
+  get inspecting() {
+    const k = this.settings.keys
+    return this.keys.has(k.inspect) && !pressed(k.fire, this.keys, this.mouse) && !pressed(k.scope, this.keys, this.mouse)
+  }
   private readonly sway = { x: 0, y: 0 }
   scoped = false
 
-  get locked() { return document.pointerLockElement === this.canvas }
+  enabled = true
+  get locked() { return this.enabled && document.pointerLockElement === this.canvas }
 
   get aim() {
     return decodeAngles(quantizeYaw(this.yaw), quantizePitch(this.pitch))
@@ -97,7 +107,7 @@ export class Input {
     const { signal } = this.listeners
     document.addEventListener('pointerlockchange', () => {
       if (!this.locked) this.clear()
-      onLock(this.locked)
+      if (this.enabled) onLock(this.locked)
     }, { signal })
     window.addEventListener('blur', () => this.clear(), { signal })
     document.addEventListener('mousemove', (e) => {
@@ -109,17 +119,31 @@ export class Input {
       this.sway.y += e.movementY
     }, { signal })
     document.addEventListener('mousedown', (e) => {
-      if (this.locked) this.mouse.add(e.button)
+      if (!this.locked) return
+      this.mouse.add(e.button)
+      if ([settings.keys.fire, settings.keys.scope].includes('Mouse' + e.button)) this.keys.delete(settings.keys.inspect)
+      if (settings.keys.fire === 'Mouse' + e.button) this.taps |= layout.buttons.fire
+      if (settings.keys.scope === 'Mouse' + e.button) this.taps |= layout.buttons.scope
     }, { signal })
     document.addEventListener('mouseup', (e) => this.mouse.delete(e.button), { signal })
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal })
     document.addEventListener('keydown', (e) => {
       const keys = settings.keys
-      if (e.code === keys.fullscreen || this.routeKey(e) || !this.locked) return
+      if (!this.enabled || e.code === keys.fullscreen || this.routeKey(e) || !this.locked) return
       if (e.code === keys.menu) return
       if (Object.values(keys).includes(e.code)) e.preventDefault()
-      this.keys.add(e.code)
       if (e.repeat) return
+      this.keys.add(e.code)
+      if (e.code === keys.fire || e.code === keys.scope || e.code === keys.use || e.code === keys.reload ||
+        e.code === keys.primary || e.code === keys.pistol || e.code === keys.blade || e.code === keys.previous ||
+        e.code === keys.scan || e.code === keys.veil || e.code === keys.anchor) this.keys.delete(keys.inspect)
+      for (const action of gear) {
+        const bit = layout.buttons[action]
+        if (e.code === keys[action] && !this.pulses.includes(bit)) this.pulses.push(bit)
+      }
+      for (const action of ['fire', 'scope', 'reload', 'jump'] as const) {
+        if (e.code === keys[action]) this.taps |= layout.buttons[action]
+      }
       if (e.code === keys.primary) this.selection = layout.weaponSelection.primary
       if (e.code === keys.pistol) this.selection = layout.weaponSelection.pistol
       if (e.code === keys.blade) this.selection = layout.weaponSelection.blade
@@ -146,13 +170,15 @@ export class Input {
 
   sample(seq: number, viewTick: number, bytes: Uint8Array) {
     encodeInput({
-      seq, buttons: buttonMask(this.keys, this.mouse, this.settings.keys),
+      seq, buttons: buttonMask(this.keys, this.mouse, this.settings.keys) | this.taps | (this.pulses.shift() ?? 0),
       yaw: quantizeYaw(this.yaw), pitch: quantizePitch(this.pitch), weaponSel: this.selection, viewTick,
     }, bytes)
+    this.taps = 0
     this.selection = layout.weaponSelection.none
   }
 
   private clear() {
+    this.pulses.length = this.taps = 0
     this.keys.clear()
     this.mouse.clear()
     this.selection = layout.weaponSelection.none

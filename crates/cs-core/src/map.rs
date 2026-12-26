@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use crate::math::Vec3;
+use crate::{math::Vec3, shutters::ShutterState};
 
 pub const DE_MIST_JSON: &str = include_str!("../maps/de_mist.json");
 
@@ -13,6 +13,12 @@ pub struct Map {
     pub display_name: String,
     pub bounds: [f32; 4],
     pub solids: Vec<Solid>,
+    /// Breakable slots, each cut through the solid with the same id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shutters: Vec<Solid>,
+    /// Round state kept here so that every ray agrees on what is open.
+    #[serde(skip)]
+    pub(crate) shutter_state: ShutterState,
     pub sites: [Site; 2],
     pub spawns: Spawns,
     pub waypoints: Vec<Waypoint>,
@@ -191,6 +197,7 @@ impl Map {
                 return Err(format!("invalid solid {id}"));
             }
         }
+        self.validate_shutters()?;
         ids.clear();
         for waypoint in &self.waypoints {
             if waypoint.id.is_empty()
@@ -274,8 +281,11 @@ impl Map {
         };
         let mut hit = (floor.is_finite() && (0.0..=limit).contains(&floor)).then_some(floor);
         for solid in &self.solids {
-            if let Some(distance) = solid.bounds.ray(origin, direction, hit.unwrap_or(limit)) {
-                hit = Some(distance);
+            let limit = hit.unwrap_or(limit);
+            if let Some(distance) = solid.bounds.ray(origin, direction, limit) {
+                hit = self
+                    .past_openings(solid, distance, origin, direction, limit)
+                    .or(hit);
             }
         }
         hit

@@ -5,7 +5,7 @@ import { defaultSettings } from '../game/settings'
 
 describe('input conversion', () => {
   it('uses code bindings and maps only gameplay buttons', () => {
-    const keys = new Set(['ArrowUp', 'KeyW', 'KeyD', 'Space', 'ControlLeft', 'ShiftLeft', 'KeyR', 'KeyE', 'Tab'])
+    const keys = new Set(['ArrowUp', 'KeyW', 'KeyD', 'Space', defaultSettings.keys.crouch, 'ShiftLeft', 'KeyR', 'KeyE', 'Tab'])
     const bindings = { ...defaultSettings.keys, forward: 'ArrowUp' }
     const b = layout.buttons
     expect(buttonMask(keys, new Set([0, 1, 2]), bindings))
@@ -71,6 +71,52 @@ describe('input conversion', () => {
       expect(sample.getUint16(layout.input.buttons, true)).toBe(0)
     } finally {
       document.pointerLockElement = null
+      input.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('preserves short clicks and serializes three device taps across tick boundaries', () => {
+    const canvas = new EventTarget() as HTMLCanvasElement
+    const doc: EventTarget & { pointerLockElement: Element | null } = Object.assign(new EventTarget(), { pointerLockElement: canvas })
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('window', new EventTarget())
+    const input = new Input(canvas, defaultSettings, () => {}, () => false)
+    const bytes = new Uint8Array(layout.input.size)
+    const sample = () => {
+      input.sample(1, 0, bytes)
+      return new DataView(bytes.buffer).getUint16(layout.input.buttons, true)
+    }
+    const b = layout.buttons
+    try {
+      doc.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyI' }))
+      expect(input.inspecting).toBe(true)
+      expect(sample()).toBe(0)
+      doc.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }))
+      doc.dispatchEvent(Object.assign(new Event('mouseup'), { button: 0 }))
+      expect(input.inspecting).toBe(false)
+      expect(sample()).toBe(b.fire)
+      doc.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyI', repeat: true }))
+      expect(input.inspecting).toBe(false)
+      doc.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyI' }))
+      for (const code of ['KeyC', 'KeyX', 'KeyV', 'KeyR', 'Space']) {
+        doc.dispatchEvent(Object.assign(new Event('keydown'), { code }))
+        doc.dispatchEvent(Object.assign(new Event('keyup'), { code }))
+      }
+      for (const button of [0, 2]) {
+        doc.dispatchEvent(Object.assign(new Event('mousedown'), { button }))
+        doc.dispatchEvent(Object.assign(new Event('mouseup'), { button }))
+      }
+      expect([sample(), sample(), sample(), sample()]).toEqual([
+        b.fire | b.scope | b.reload | b.jump | b.scan, b.anchor, b.veil, 0,
+      ])
+      doc.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyC' }))
+      doc.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }))
+      doc.pointerLockElement = null
+      doc.dispatchEvent(new Event('pointerlockchange'))
+      expect(sample()).toBe(0)
+    } finally {
+      doc.pointerLockElement = null
       input.dispose()
       vi.unstubAllGlobals()
     }

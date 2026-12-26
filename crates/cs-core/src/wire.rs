@@ -6,6 +6,7 @@ use crate::{
     math::{fnv1a32, Vec3},
     player::{InputCmd, SlotKind, BUTTON_MASK},
     round::Team,
+    shutters::ShutterState,
     weapon::Ammo,
 };
 
@@ -26,6 +27,8 @@ pub const MAX_VIEW_LEN: usize = MAX_SNAPSHOT_LEN + VIEW_EXTRA_LEN;
 pub const NONE: u8 = u8::MAX;
 pub const VIEW_FLAG: u8 = 1;
 pub const FAST_FORWARD_FLAG: u8 = 2;
+/// Two bits per shutter in map order; see `ShutterState`.
+pub const SHUTTER_MASK: u8 = 60;
 pub const ALIVE: u8 = 1;
 pub const DEF_TEAM: u8 = 1 << 1;
 pub const CROUCHED: u8 = 1 << 2;
@@ -380,7 +383,9 @@ impl Snapshot {
         let extra = if has_view { VIEW_EXTRA_LEN } else { 0 };
         if h[0] != SNAPSHOT_TYPE
             || h[1] != PROTO
-            || h[2] & !(VIEW_FLAG | FAST_FORWARD_FLAG) != 0
+            || h[2] & !(VIEW_FLAG | FAST_FORWARD_FLAG | SHUTTER_MASK) != 0
+            || ShutterState::from_flags(h[2]).is_none()
+            || (h[12] == 0 && h[2] & SHUTTER_MASK != 0)
             || count > MAX_SLOTS
             || bytes.len() != HEADER_LEN + count * PLAYER_LEN + LOCAL_LEN + extra
             || h[12] > 4
@@ -530,7 +535,8 @@ impl Snapshot {
                 && (north - 0.0051..=south + 0.0051).contains(&v.z)
                 && (0.0..=327.0).contains(&v.y)
         };
-        (map.position_valid(snapshot.local.position)
+        (ShutterState::from_flags(snapshot.header.flags)?.fits(map.shutters.len())
+            && map.position_valid(snapshot.local.position)
             && on_map(snapshot.header.bomb_pos_cm)
             && snapshot.players.iter().all(|p| on_map(p.pos_cm)))
         .then_some(snapshot)
@@ -556,6 +562,11 @@ pub enum EventKind {
     BombPicked = 18,
     PhaseChange = 20,
     RoundEnd = 21,
+    Scan = 22,
+    Veil = 23,
+    Anchor = 24,
+    Reveal = 25,
+    Disarm = 26,
     HitBody = 64,
     HitHead = 65,
     Purchase = 66,
@@ -582,6 +593,11 @@ impl EventKind {
             18 => BombPicked,
             20 => PhaseChange,
             21 => RoundEnd,
+            22 => Scan,
+            23 => Veil,
+            24 => Anchor,
+            25 => Reveal,
+            26 => Disarm,
             64 => HitBody,
             65 => HitHead,
             66 => Purchase,
@@ -849,16 +865,17 @@ pub fn layout_json() -> String {
         "bombState": { "carried": 0, "dropped": 1, "planted": 2, "defused": 3, "exploded": 4 },
         "team": { "atk": 0, "def": 1 }, "winner": { "none": 0, "atk": 1, "def": 2 },
         "reason": { "elimination": 1, "time": 2, "explosion": 3, "defuse": 4 },
-        "snapshotFlags": { "view": VIEW_FLAG, "fastForward": FAST_FORWARD_FLAG },
+        "snapshotFlags": { "view": VIEW_FLAG, "fastForward": FAST_FORWARD_FLAG, "shutterMask": SHUTTER_MASK },
         "playerFlags": { "alive": ALIVE, "def": DEF_TEAM, "crouched": CROUCHED, "grounded": GROUNDED,
             "reloading": RELOADING, "scoped": SCOPED, "bot": BOT, "carrier": CARRIER },
         "buttons": { "forward": 1, "back": 2, "left": 4, "right": 8, "jump": 16, "crouch": 32, "walk": 64,
-            "fire": 128, "scope": 256, "reload": 512, "use": 1024 },
+            "fire": 128, "scope": 256, "reload": 512, "use": 1024, "scan": 2048, "veil": 4096, "anchor": 8192 },
         "weaponSelection": { "none": 0, "primary": 1, "pistol": 2, "blade": 3 },
         "interact": { "none": 0, "plant": 1, "defuse": 2, "pickup": 3 },
         "eventKind": { "shot": 1, "kill": 4, "footstep": 5, "land": 6, "reloadStart": 7, "dryFire": 8,
             "plantStart": 10, "planted": 12, "defuseStart": 13, "defused": 14, "exploded": 15, "bombBeep": 16,
-            "bombDropped": 17, "bombPicked": 18, "phaseChange": 20, "roundEnd": 21, "hitBody": 64,
+            "bombDropped": 17, "bombPicked": 18, "phaseChange": 20, "roundEnd": 21, "scan": 22, "veil": 23,
+            "anchor": 24, "reveal": 25, "disarm": 26, "hitBody": 64,
             "hitHead": 65, "purchase": 66, "buyDenied": 67 },
         "none": NONE
     });

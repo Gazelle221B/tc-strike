@@ -1,0 +1,88 @@
+.tc-armory {
+  --armory-edge: clamp(14px, 3vw, 44px);
+  position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: max(16px, env(safe-area-inset-top)) var(--armory-edge) max(12px, env(safe-area-inset-bottom));
+  color: var(--paper); font: 500 14px/1.4 var(--font-ui);
+  background: linear-gradient(180deg, #07121b75, transparent 16%, transparent 65%, #07121bba);
+}
+.tc-armory button, .tc-armory select {
+  appearance: none; font: inherit; color: inherit; border: 1px solid transparent; border-radius: var(--r-sm);
+  background: transparent; cursor: pointer; min-height: 44px;
+}
+.tc-armory button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 9px 13px; }
+.tc-armory button:hover:not(:disabled) { background: var(--fill-2); }
+.tc-armory button:disabled { opacity: .35; cursor: default; }
+.tc-armory button svg, .tc-armory-tip svg { width: 17px; height: 17px; flex-shrink: 0; }
+.tc-armory-stage:focus { outline: none; }
+.tc-armory select:focus-visible, .tc-armory-stage:focus-visible[data-keyboard] { outline: 1px solid var(--accent-line); outline-offset: -2px; }
+.tc-armory-head { position: relative; display: flex; align-items: center; min-height: 46px; }
+.tc-armory-head nav {
+  position: absolute; left: 50%; transform: translateX(-50%); display: flex; padding: 3px;
+  border: 1px solid var(--border); background: #091520ab;
+}
+.tc-armory-head nav button { min-width: 110px; min-height: 38px; color: var(--text-dim); }
+.tc-armory-head nav button[aria-pressed=true] { color: var(--paper); background: var(--fill-2); box-shadow: inset 0 -2px var(--seafoam); }
+.tc-armory-label { margin-left: auto; font: 650 11px var(--font-tech); letter-spacing: .2em; color: var(--text-faint); }
+.tc-armory-back { margin-left: -13px; }
+.tc-armory-stage { touch-action: none; cursor: grab; min-height: 0; user-select: none; -webkit-user-select: none; }
+.tc-armory-stage:active { cursor: grabbing; }
+.tc-armory-foot { width: min(100%, 1060px); justify-self: center; }
+.tc-armory-details { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.tc-armory-title { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.tc-armory-title h1 { margin: 0; font: 650 clamp(26px, 3.6vw, 40px)/1.1 var(--font-tech); letter-spacing: -.025em; }
+.tc-armory-side { color: var(--text-dim); font: 650 10px var(--font-tech); letter-spacing: .15em; padding: 5px 7px; border: 1px solid var(--border); }
+.tc-armory-side.atk { color: var(--seafoam); }
+.tc-armory-side.def { color: #ff8060; }
+.tc-armory-count { color: var(--text-faint); font: 500 11px var(--font-tech); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.tc-armory-tools { display: flex; align-items: center; gap: 20px; }
+.tc-armory .tc-armory-action { display: flex; align-items: center; gap: 8px; padding: 9px 13px; font-size: 13px;
+  border: 1px solid var(--border); background: var(--glass-1); }
+.tc-armory .tc-armory-action[aria-pressed="true"] { color: #6fffe1; border-color: currentColor; background: #0c3738; }
+.tc-armory-held { display: flex; align-items: center; gap: 10px; color: var(--text-faint); font-size: 11px; }
+.tc-armory-held select { background: var(--glass-1); color: var(--paper); padding: 8px 12px; border-color: var(--border); font-size: 13px; min-width: 94px; }
+.tc-armory-held option { background: var(--ink); }
+.tc-armory-zoom { display: flex; align-items: center; }
+.tc-armory-zoom button { width: 44px; padding: 0; }
+.tc-armory-zoom output { width: 42px; text-align: center; color: var(--text-dim); font: 500 11px var(--font-tech); font-variant-numeric: tabular-nums; }
+.tc-armory-zoom button:last-child { margin-left: 5px; border-left-color: var(--border); }
+.tc-armory-picker { display: flex; align-items: stretch; gap: 4px; }
+.tc-armory-names { display: flex; flex: 1; min-width: 0; gap: 4px; }
+.tc-armory-names button { flex: 1; position: relative; justify-content: flex-start; gap: 15px; min-width: 0; min-height: 56px; padding: 12px 16px; background: #0b1823cc; border-color: var(--border); }
+.tc-armory-names button small { color: var(--text-faint); font: 500 10px var(--font-tech); }
+.tc-armory-names button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-armory-names button[aria-pressed=true] { color: var(--seafoam); background: #17312edb; border-color: var(--accent-line); box-shadow: inset 0 -2px var(--seafoam); }
+.tc-armory-names button[aria-pressed=true] small { color: var(--seafoam); }
+.tc-armory-step { width: 36px; padding: 0 !important; color: var(--text-dim) !important; }
+.tc-armory-tip { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 12px 0 0; color: var(--text-faint); font-size: 11px; }
+.tc-armory-tip svg { width: 13px; height: 13px; }
+.tc-armory-tip span { margin-left: -3px; }
+@media (max-width: 720px) {
+  .tc-armory-label { display: none; }
+  .tc-armory-head { justify-content: space-between; gap: 12px; }
+  .tc-armory-head nav { position: static; transform: none; }
+  .tc-armory-head nav button { min-width: 84px; padding: 8px 12px; font-size: 12px; }
+  .tc-armory-details { flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+  .tc-armory-title { gap: 9px; }
+  .tc-armory-tools { margin-left: auto; gap: 10px; }
+  .tc-armory-held { gap: 6px; }
+  .tc-armory-names button { padding: 10px; justify-content: center; gap: 5px; font-size: 12px; }
+  .tc-armory-names button small { display: none; }
+  .tc-armory-step { width: 28px; }
+  .tc-armory-tip span { display: none; }
+}
+@media (max-width: 480px) {
+  .tc-armory-tools { width: 100%; justify-content: space-between; }
+  .tc-armory-zoom { margin-left: auto; }
+  .tc-armory-names { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tc-armory-names button { min-height: 40px; }
+  .tc-armory-count { margin-left: auto; }
+  .tc-armory-title { width: 100%; }
+  .tc-armory-tip { margin-top: 8px; }
+}
+@media (max-height: 540px) and (min-width: 481px) {
+  .tc-armory { padding-top: 8px; padding-bottom: 8px; }
+  .tc-armory-details { margin-bottom: 6px; }
+  .tc-armory-title h1 { font-size: 25px; }
+  .tc-armory-names button { min-height: 42px; padding-block: 6px; }
+  .tc-armory-tip { display: none; }
+}

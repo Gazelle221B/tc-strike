@@ -1,5 +1,7 @@
 use cs_core::{
+    map::DE_MIST_JSON,
     math::{Vec3, HZ},
+    params::DEFAULT_JSON,
     player::{InputCmd, FIRE, FORWARD, RIGHT, WALK},
     round::Phase,
     wire::{EventKind, Snapshot, FAST_FORWARD_FLAG},
@@ -13,6 +15,31 @@ fn roster(seed: u32, human: bool) -> World {
         assert!(world.set_slot(slot, slot / 3, if human && slot == 0 { 1 } else { 2 }, 1));
     }
     world
+}
+
+#[test]
+fn a_windows_host_can_resume_a_pages_match_and_still_reject_changed_rules() {
+    let params = DEFAULT_JSON.replace("\r\n", "\n");
+    let map = DE_MIST_JSON.replace("\r\n", "\n");
+    let mut pages = World::new(&params, &map, 2619).unwrap();
+    let mut windows = World::new(
+        &params.replace('\n', "\r\n"),
+        &map.replace('\n', "\r\n"),
+        2619,
+    )
+    .unwrap();
+    for world in [&mut pages, &mut windows] {
+        assert!(world.set_operations(true));
+        assert!(world.set_slot(0, 0, 1, 1));
+    }
+    assert_eq!(pages.content_hash(), windows.content_hash());
+    assert_eq!(pages.state_hash(), windows.state_hash());
+    assert!(windows.resume(&pages.checkpoint()));
+
+    let mut changed = World::new(&params.replace("15.24", "15.25"), &map, 2619).unwrap();
+    assert!(changed.set_operations(true));
+    assert_ne!(pages.content_hash(), changed.content_hash());
+    assert!(!changed.resume(&pages.checkpoint()));
 }
 
 #[test]

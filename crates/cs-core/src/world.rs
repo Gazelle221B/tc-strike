@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::{cmp::Reverse, collections::VecDeque};
 
 use serde::Serialize;
 
@@ -6,10 +6,12 @@ use crate::{
     bot::{self, BotMemory},
     combat::{self, Damage, History, HitPart, Pose, MAX_SLOTS},
     map::{Map, DE_MIST_JSON},
-    math::{fnv1a32, fnv1a32_continue, hash32, Pcg32, Vec3},
+    math::{fnv1a32_continue, hash32, Pcg32, Vec3, FNV_OFFSET},
     params::{Params, TickTimes, DEFAULT_JSON},
-    player::{self, InputCmd, PlayerState, SlotKind, CROUCH, USE, WALK},
+    player::{self, InputCmd, PlayerState, SlotKind, USE},
     round::{Bomb, BombState, Phase, Round, Team},
+    shutters::ShutterState,
+    tactics::{Gadget, Tactics},
     weapon::{self, Ammo, Loadout, ShotIntent},
     wire::{
         self, Checkpoint, CheckpointPlayer, Command, Event, EventKind, Snapshot, SnapshotHeader,
@@ -22,12 +24,38 @@ const REPEAT_TICKS: u8 = 8;
 const MAX_COMMANDS: usize = MAX_SLOTS * MAX_QUEUE;
 const MAX_EVENTS: usize = 1024;
 pub(crate) const ARMOR_ITEM: u8 = 10;
+/// Separates builds whose rules differ while params and map stay the same.
+const RULES_TAG: &[u8] = b"operations/3";
+/// Team intel reaches every teammate, unlike sound.
+const INTEL_RADIUS: f32 = 1000.0;
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct InputState {
     pending: VecDeque<InputCmd>,
     last: Option<InputCmd>,
     age: u8,
+}
+
+/// How far an event carries from its source.
+fn noise_radius(params: &Params, kind: EventKind, arg: u8) -> f32 {
+    let noise = &params.noise;
+    match kind {
+        EventKind::Footstep => noise.footstep_radius,
+        EventKind::Land => noise.land_radius,
+        EventKind::Shot => params
+            .weapons
+            .get(usize::from(arg))
+            .map_or(0.0, |w| w.noise_radius),
+        EventKind::ReloadStart => noise.reload_radius,
+        EventKind::PlantStart | EventKind::DefuseStart => noise.interact_radius,
+        EventKind::Planted | EventKind::Exploded | EventKind::BombBeep => f32::INFINITY,
+        _ => 0.0,
+    }
+}
+
+/// The radius as the source player's HUD level, which then fades by 1 per tick.
+pub(crate) fn noise_level(params: &Params, kind: EventKind, arg: u8) -> u8 {
+    noise_radius(params, kind, arg).clamp(0.0, 255.0) as u8
 }
 
 fn newer(seq: u32, previous: u32) -> bool {
@@ -81,6 +109,7 @@ pub struct World {
     commands: Vec<(u8, Command)>,
     bots: [BotMemory; MAX_SLOTS],
     bot_noises: VecDeque<BotNoise>,
+    tactics: Tactics,
     history: History,
     events: VecDeque<Event>,
     buy_start: Checkpoint,
@@ -92,8 +121,16 @@ impl World {
     pub fn new(params_json: &str, map_json: &str, seed: u32) -> Result<Self, String> {
         let params = Params::from_json(params_json)?;
         let map = Map::from_json(map_json)?;
-        let hash = fnv1a32_continue(fnv1a32(params_json.as_bytes()), map_json.as_bytes());
-        Self::from_config(params, map, seed, fnv1a32_continue(hash, &[PROTO]))
+        // Ignore checkout CRs so Pages and Windows agree on rooms and replays.
+        // Valid JSON strings can only contain an escaped CR, which stays intact.
+        let hash = params_json
+            .split('\r')
+            .chain(map_json.split('\r'))
+            .fold(FNV_OFFSET, |hash, text| {
+                fnv1a32_continue(hash, text.as_bytes())
+            });
+        let hash = fnv1a32_continue(fnv1a32_continue(hash, &[PROTO]), RULES_TAG);
+        Self::from_config(params, map, seed, hash)
     }
 
     pub fn with_defaults(seed: u32) -> Self {
@@ -114,6 +151,13 @@ impl World {
         {
             return Err("map does not accommodate player spawns".into());
         }
+        if map
+            .shutters
+            .iter()
+            .any(|slot| slot.bounds.max.y - slot.bounds.min.y >= m.crouch_height)
+        {
+            return Err("a shutter is taller than a crouched player".into());
+        }
         let timings = params.ticks();
         let mut world = Self {
             round: Round::new(timings.buy),
@@ -131,6 +175,7 @@ impl World {
             commands: Vec::new(),
             bots: Default::default(),
             bot_noises: VecDeque::new(),
+            tactics: Tactics::default(),
             history: History::default(),
             events: VecDeque::new(),
             buy_start: Checkpoint {
@@ -164,6 +209,55 @@ impl World {
         self.round.ticks_left = self.buy_duration();
         self.buy_start.solo = solo;
         true
+    }
+
+    /// Tactical rules are off by default and fixed once a round goes live.
+    pub fn set_operations(&mut self, enabled: bool) -> bool {
+        if self.round.phase != Phase::Buy {
+            return false;
+        }
+        self.tactics.set_enabled(enabled);
+        true
+    }
+
+    pub fn tactics(&self) -> &Tactics {
+        &self.tactics
+    }
+
+    /// Packed events for every gadget deployed this round, expired ones included,
+    /// in their original order and with their original ticks.
+    pub fn operations(&self) -> Vec<u8> {
+        let mut events = Vec::new();
+        for device in self.tactics.devices() {
+            let mut record = |kind, slot_b, tick: u32| {
+                let event = Event {
+                    kind,
+                    slot_a: device.owner,
+                    slot_b,
+                    arg: 0,
+                    pos_cm: wire::to_cm(device.center),
+                    tick_lo: tick as u16,
+                };
+                events.push((self.tick_count.wrapping_sub(tick), event));
+            };
+            record(device.kind.event(), NONE, device.tick);
+            if let Some((destroyer, tick)) = device.ended.filter(|_| device.kind == Gadget::Anchor)
+            {
+                record(EventKind::Disarm, destroyer, tick);
+            }
+        }
+        // Oldest first; a deployment precedes a disarm from the same tick.
+        events.sort_by_key(|&(age, event)| (Reverse(age), event.kind == EventKind::Disarm));
+        events
+            .into_iter()
+            .flat_map(|(_, event)| event.encode())
+            .collect()
+    }
+
+    fn withdraw_devices(&mut self, slot: u8) {
+        for center in self.tactics.withdraw(slot, self.tick_count) {
+            self.emit(EventKind::Disarm, slot, NONE, 0, center);
+        }
     }
 
     pub fn set_online(&mut self) {
@@ -237,6 +331,7 @@ impl World {
                 if self.round.bomb.carrier == Some(slot) {
                     self.drop_bomb(slot, player.position);
                 }
+                self.withdraw_devices(slot);
                 self.reset_slot_input(slot);
                 self.update_checkpoint_slot(slot);
                 self.history.clear_slot(i);
@@ -278,6 +373,7 @@ impl World {
                 self.drop_bomb(slot, player.position);
             }
         }
+        self.withdraw_devices(slot);
         self.players[i] = Some(self.spawn_state(team, kind, difficulty, spawn_index as u8));
         self.reset_slot_input(slot);
         self.update_checkpoint_slot(slot);
@@ -496,7 +592,7 @@ impl World {
 
     fn publish(&mut self, event: Event) {
         let radius = self.noise_radius(event);
-        let level = radius.clamp(0.0, 255.0) as u8;
+        let level = noise_level(&self.params, event.kind, event.arg);
         if radius > 0.0 && radius.is_finite() {
             if let Some(Some(player)) = self.players.get(usize::from(event.slot_a)) {
                 // Shot carries the impact for tracers. Hearing starts at the shooter.
@@ -535,20 +631,7 @@ impl World {
     }
 
     pub fn noise_radius(&self, event: Event) -> f32 {
-        let noise = &self.params.noise;
-        match event.kind {
-            EventKind::Footstep => noise.footstep_radius,
-            EventKind::Land => noise.land_radius,
-            EventKind::Shot => self
-                .params
-                .weapons
-                .get(usize::from(event.arg))
-                .map_or(0.0, |w| w.noise_radius),
-            EventKind::ReloadStart => noise.reload_radius,
-            EventKind::PlantStart | EventKind::DefuseStart => noise.interact_radius,
-            EventKind::Planted | EventKind::Exploded | EventKind::BombBeep => f32::INFINITY,
-            _ => 0.0,
-        }
+        noise_radius(&self.params, event.kind, event.arg)
     }
 }
 
@@ -600,9 +683,12 @@ impl World {
             }
         }
         // 5. Resolve all collected shots against the same set of living targets.
-        self.resolve_shots(shots, alive_at_start, &mut pending);
+        let shutters = self.resolve_shots(shots, alive_at_start, &mut pending);
+        self.detect_movement(&mut pending);
         // 6. Progress the objective after combat deaths.
         self.advance_bomb(&inputs, &mut pending);
+        // Shutters open only now, so this whole tick saw them as they were.
+        self.map.set_shutter_state(shutters);
         // 7. Publish noises and events in deterministic order.
         for event in pending {
             self.publish(event);
@@ -662,28 +748,12 @@ impl World {
             slot,
             fighting && !interacting,
         );
-        player.prev_buttons = input.buttons;
+        let previous = std::mem::replace(&mut player.prev_buttons, input.buttons);
         player.last_noise_level = player.last_noise_level.saturating_sub(1);
         let pos = player.position;
         let weapon = player.loadout.active;
         let noise = &self.params.noise;
-        let run = player.grounded
-            && player.crouch_ticks == 0
-            && !input.down(WALK | CROUCH)
-            && player.velocity.horizontal().length() > speed * noise.footstep_speed_frac;
-        let mut footsteps = 0;
-        if run {
-            player.footstep_distance += steps.distance;
-            // At most one tick's finite travel contributes to the accumulator.
-            while player.footstep_distance >= noise.footstep_distance {
-                player.footstep_distance -= noise.footstep_distance;
-                footsteps += 1;
-                if footsteps == 16 {
-                    player.footstep_distance %= noise.footstep_distance;
-                    break;
-                }
-            }
-        }
+        let footsteps = player::footsteps(player, input, steps.distance, speed, noise);
         if let Some(shot) = actions.shot {
             shots.push(shot);
         }
@@ -699,14 +769,64 @@ impl World {
         if actions.reload_started {
             pending.push(self.event(EventKind::ReloadStart, slot, NONE, weapon, pos));
         }
+        if fighting && !interacting {
+            self.deploy_gadget(slot, input, previous, pending);
+        }
     }
 
+    fn deploy_gadget(
+        &mut self,
+        slot: u8,
+        input: InputCmd,
+        previous: u16,
+        pending: &mut Vec<Event>,
+    ) {
+        let Some(kind) = self.tactics.requested(slot, input, previous) else {
+            return;
+        };
+        let player = self.players[usize::from(slot)]
+            .as_ref()
+            .expect("alive slot is occupied");
+        let (team, eye) = (player.team, player.eye(&self.params.movement));
+        // A throw with nowhere to land keeps its charge.
+        if let Some(center) = kind.place(&self.map, eye, player.yaw, player.pitch) {
+            self.tactics
+                .deploy(kind, slot, team, center, self.tick_count);
+            pending.push(self.event(kind.event(), slot, NONE, 0, center));
+        }
+    }
+
+    fn detect_movement(&mut self, pending: &mut Vec<Event>) {
+        if !matches!(self.round.phase, Phase::Live | Phase::BombPlanted) {
+            return;
+        }
+        let found = self
+            .tactics
+            .detect(self.tick_count, &self.map, &self.params, &self.players);
+        for (owner, target) in found {
+            let enemy = self.players[usize::from(target)]
+                .as_ref()
+                .expect("detected target exists");
+            let (team, position) = (enemy.team, enemy.position);
+            pending.push(self.event(EventKind::Reveal, owner, target, 0, position));
+            // Bots receive the revealed position as a one-off contact, not a track.
+            self.bot_noises.push_back(BotNoise {
+                team,
+                position,
+                radius: INTEL_RADIUS,
+                tick: self.tick_count,
+            });
+        }
+    }
+
+    /// Returns the shutters as these shots leave them.
     fn resolve_shots(
         &mut self,
         shots: Vec<ShotIntent>,
         alive: [bool; MAX_SLOTS],
         pending: &mut Vec<Event>,
-    ) {
+    ) -> ShutterState {
+        let mut shutters = self.map.shutter_state();
         let current = self.poses();
         let mut totals = [Damage::default(); MAX_SLOTS];
         let mut credit: [Option<(u16, u32, ShotIntent, HitPart)>; MAX_SLOTS] = [None; MAX_SLOTS];
@@ -746,6 +866,17 @@ impl World {
                 targets,
             );
             pending.push(self.event(EventKind::Shot, shot.slot, NONE, shot.weapon, ray.impact));
+            let path = (
+                shot.origin,
+                shot.direction,
+                (ray.impact - shot.origin).length(),
+            );
+            let struck = self
+                .tactics
+                .strike(shot.slot, shooter.team, path, self.tick_count);
+            for (owner, center) in struck {
+                pending.push(self.event(EventKind::Disarm, owner, shot.slot, 0, center));
+            }
             if let Some(hit) = ray.hit {
                 let target = usize::from(hit.slot);
                 let armor = self.players[target]
@@ -771,6 +902,13 @@ impl World {
                     damage.hp.min(255) as u8,
                     ray.impact,
                 ));
+            } else if shot.weapon != weapon::BLADE && self.tactics.enabled() {
+                if let Some(index) =
+                    self.map
+                        .struck_shutter(shot.origin, shot.direction, weapon.range)
+                {
+                    shutters.hit(index);
+                }
             }
         }
         for (i, damage) in totals.into_iter().enumerate() {
@@ -792,6 +930,7 @@ impl World {
                 }
             }
         }
+        shutters
     }
 
     fn reward(&mut self, slot: u8, amount: u16) {
@@ -1123,6 +1262,8 @@ impl World {
         self.history = History::default();
         self.bots = Default::default();
         self.bot_noises.clear();
+        self.tactics.reset();
+        self.map.set_shutter_state(ShutterState::default());
         self.round.outcome = None;
         self.round.bomb = Bomb {
             position: self.map_center(),
@@ -1243,6 +1384,8 @@ impl World {
         self.commands.clear();
         self.bots = Default::default();
         self.bot_noises.clear();
+        self.tactics.reset();
+        self.map.set_shutter_state(ShutterState::default());
         self.events.clear();
         self.view_len = 0;
         self.history = History::default();
@@ -1252,6 +1395,11 @@ impl World {
 
     pub fn los(&self, from: Vec3, to: Vec3) -> bool {
         self.map.los(from, to)
+    }
+
+    /// Line of sight past walls and active veils. Bullets only need `los`.
+    pub fn sight(&self, from: Vec3, to: Vec3) -> bool {
+        self.los(from, to) && !self.tactics.obscured(from, to, self.tick_count)
     }
 
     pub fn state_hash(&self) -> u32 {
@@ -1278,6 +1426,8 @@ impl World {
             &commands,
             &self.bots,
             &self.bot_noises,
+            &self.tactics,
+            self.map.shutter_state(),
             self.fast_forward,
         );
         let bytes = serde_json::to_vec(&state).expect("simulation state serializes");
@@ -1326,7 +1476,7 @@ impl World {
             .map_or((0, 0), |(team, reason)| (team.winner_byte(), reason as u8));
         let progress =
             |current: u16, max: u16| (u32::from(current) * 255 / u32::from(max)).min(255) as u8;
-        let mut flags = 0;
+        let mut flags = self.map.shutter_state().flags();
         if alpha.is_some() {
             flags |= wire::VIEW_FLAG;
         }

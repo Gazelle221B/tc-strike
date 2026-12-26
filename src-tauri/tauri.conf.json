@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "tc-strike",
+  "productName": "Echo Pier",
   "version": "0.1.0",
   "identifier": "local.tc-strike.app",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "tc-strike",
+        "title": "Echo Pier",
         "width": 1280,
         "height": 720,
         "minWidth": 960,

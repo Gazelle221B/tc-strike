@@ -5,4 +5,5 @@ import './ui/hud.css'
 
 const app = document.getElementById('app')
 if (!app) throw new Error('Missing app root')
+app.replaceChildren()
 render(<App />, app)

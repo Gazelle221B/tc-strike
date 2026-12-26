@@ -10,6 +10,7 @@ export default defineConfig({
     // The pinned Three.js WebGPU entry is about 611 kB minified on its own.
     chunkSizeWarningLimit: 650,
     rolldownOptions: {
+      input: ['index.html', 'src/net/mist-peer.html'],
       output: {
         codeSplitting: {
           groups: [
@@ -20,5 +21,5 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: 'node', exclude: ['**/.claude/**', '**/node_modules/**', '**/dist/**'] },
+  test: { environment: 'node', exclude: ['**/.claude/**', '**/node_modules/**', '**/dist/**', '**/test-results/**'] },
 })

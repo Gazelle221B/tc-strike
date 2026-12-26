@@ -1,4 +1,4 @@
-import { layout } from '../game/layout'
+import { layout, validSnapshotFlags } from '../game/layout'
 
 export const PROTO = layout.proto
 export const packet = {
@@ -6,7 +6,11 @@ export const packet = {
 } as const
 
 export interface Beacon { epoch: number; hostSince: number; tick: number; humans: number; max: number; hash: number }
-export interface Member { slot: number; id: string; name: string; team: 0 | 1; bot: boolean }
+export interface Member {
+  slot: number; id: string; name: string; team: 0 | 1; bot: boolean
+  /** Accepts up to 40 EVENTS per second. Older builds ignore the field and stay at 5. */
+  fastEvents?: true
+}
 export interface Roster { epoch: number; hostId: string; players: Member[] }
 export interface Welcome { slot: number; seed: number; tick: number }
 export type Rejection = 'full' | 'version'
@@ -14,7 +18,7 @@ export type Rejection = 'full' | 'version'
 type BinaryKind = typeof packet.input | typeof packet.snapshot | typeof packet.events | typeof packet.command | typeof packet.checkpoint
 type JsonBody = {
   [packet.beacon]: Beacon
-  [packet.join]: { name: string; hash: number; proto: typeof PROTO }
+  [packet.join]: { name: string; hash: number; proto: typeof PROTO; fastEvents?: true }
   [packet.welcome]: Welcome
   [packet.reject]: { reason: Rejection }
   [packet.roster]: Roster
@@ -47,6 +51,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const eventKinds = new Set<number>(Object.values(layout.eventKind))
 const kinds = layout.eventKind
+const buttonMask = Object.values(layout.buttons).reduce<number>((mask, bit) => mask | bit, 0)
 const integer = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -89,7 +94,7 @@ function readControl(type: number, bytes: Uint8Array): Control | undefined {
     case packet.join: {
       const name = typeof body.name === 'string' ? cleanName(body.name) : ''
       if (name && integer(body.hash, 0, u32) && body.proto === PROTO)
-        return { type, body: { name, hash: body.hash, proto: PROTO } }
+        return { type, body: { name, hash: body.hash, proto: PROTO, ...(body.fastEvents === true && { fastEvents: true }) } }
       break
     }
     case packet.welcome:
@@ -114,7 +119,8 @@ function readControl(type: number, bytes: Uint8Array): Control | undefined {
         if (!name) return
         seenSlots.add(p.slot)
         if (typeof id === 'string' && id) seenIds.add(id)
-        players.push({ slot: p.slot, name, team: p.team, bot: p.bot, id: typeof id === 'string' ? id : '' })
+        players.push({ slot: p.slot, name, team: p.team, bot: p.bot, id: typeof id === 'string' ? id : '',
+          ...(!p.bot && p.fastEvents === true && { fastEvents: true }) })
       }
       if (seenIds.has(body.hostId)) return { type, body: { epoch: body.epoch, hostId: body.hostId, players } }
       break
@@ -138,7 +144,7 @@ function validBinary(type: BinaryKind, bytes: Uint8Array) {
         const delta = previous === undefined ? 1 : (seq - previous) >>> 0
         if (!delta || delta > 0x7fffffff || bytes[off + i.reserved] !== 0 ||
             bytes[off + i.weaponSel] > 3 || view.getInt16(off + i.pitch, true) === -32768 ||
-            view.getUint16(off + i.buttons, true) & ~2047) return false
+            view.getUint16(off + i.buttons, true) & ~buttonMask) return false
         previous = seq
       }
       return true
@@ -148,7 +154,8 @@ function validBinary(type: BinaryKind, bytes: Uint8Array) {
     case packet.snapshot: {
       const players = bytes[h.count]
       const local = h.size + p.size * players
-      if (!players || players > maxSlots || bytes[h.flags] !== 0 || bytes.length !== local + l.size ||
+      if (!players || players > maxSlots || !validSnapshotFlags(bytes[h.flags], bytes[h.phase], false) ||
+          bytes.length !== local + l.size ||
           !slot(bytes[h.localSlot]) || !optionalSlot(bytes[h.bombSlot]) || bytes[h.phase] > 4 ||
           !bytes[h.roundNo] || bytes[h.bombState] > 4 || bytes[h.winner] > 2 || bytes[h.reason] > 4) return false
       let seen = 0
@@ -163,14 +170,21 @@ function validBinary(type: BinaryKind, bytes: Uint8Array) {
       for (let off = 0; off <= l.spray; off += 4) {
         if (!Number.isFinite(view.getFloat32(local + off, true))) return false
       }
-      return view.getFloat32(local + l.spray, true) >= 0 && bytes[local + l.armor] <= 100
+      return view.getFloat32(local + l.spray, true) >= 0 && bytes[local + l.armor] <= 100 &&
+        !(view.getUint16(local + l.prevButtons, true) & ~buttonMask)
     }
     case packet.events:
       if (count < 1 || count > 32 || bytes.length !== 4 + count * e.size) return false
       for (let off = 4; off < bytes.length; off += e.size) {
         const kind = bytes[off + e.kind]
         const arg = bytes[off + e.arg]
-        if (!eventKinds.has(kind) || !optionalSlot(bytes[off + e.slotA]) || !optionalSlot(bytes[off + e.slotB])) return false
+        const a = bytes[off + e.slotA], b = bytes[off + e.slotB]
+        if (!eventKinds.has(kind) || !optionalSlot(a) || !optionalSlot(b)) return false
+        if (kind >= kinds.scan && kind <= kinds.disarm) {
+          // A withdrawn anchor has no destroyer. Deployments have no target.
+          if (!slot(a) || arg !== 0 || (kind <= kinds.anchor && b !== layout.none) ||
+              (kind === kinds.reveal && !slot(b)) || a === b) return false
+        }
         if ((kind === kinds.shot || kind === kinds.dryFire || kind === kinds.reloadStart || kind === kinds.phaseChange) && arg > 4 ||
             kind === kinds.kill && (arg & 0x7f) > 4 ||
             kind === kinds.roundEnd && (arg < 1 || arg > 4) ||
@@ -188,10 +202,22 @@ function validBinary(type: BinaryKind, bytes: Uint8Array) {
   }
 }
 
+/** The team of each slot when a checkpoint was taken. */
+export function checkpointTeams(bytes: Uint8Array) {
+  const teams = new Map<number, 0 | 1>()
+  for (let i = 0; i < bytes[2]; i++) {
+    const side = bytes[25 + 18 * i]
+    if (team(side)) teams.set(bytes[24 + 18 * i], side)
+  }
+  return teams
+}
+
 interface Bucket { tokens: number; at: number }
 
 export class Protocol {
   private readonly peers = new Map<string, Map<number, Bucket>>()
+
+  constructor(private readonly drops = { rateLimited: 0, invalid: 0 }) {}
 
   private allow(from: string, type: number, now: number) {
     let buckets = this.peers.get(from)
@@ -201,12 +227,14 @@ export class Protocol {
       buckets = new Map()
       this.peers.set(from, buckets)
     }
-    // The 32 Hz snapshot stream needs its own budget for interpolation.
+    // Snapshots arrive at 32 Hz and shot events as they happen, so both need their own budget.
     const rate = type === packet.input ? 100 : type === packet.command ? 10 :
-      type === packet.join ? 2 : type === packet.snapshot ? 40 : 5
+      type === packet.join ? 2 : type === packet.snapshot || type === packet.events ? 40 :
+      type === packet.roster ? 10 : 5
     const previous = buckets.get(type)
     const tokens = previous ? Math.min(rate, previous.tokens + Math.max(0, now - previous.at) * rate / 1000) : rate
     buckets.set(type, { tokens: tokens >= 1 ? tokens - 1 : tokens, at: now })
+    if (tokens < 1) this.drops.rateLimited++
     return tokens >= 1
   }
 
@@ -219,6 +247,13 @@ export class Protocol {
   }
 
   receive(from: string, payload: unknown, authority: Authority, now: number): Message | undefined {
+    const limited = this.drops.rateLimited
+    const message = this.read(from, payload, authority, now)
+    if (!message && this.drops.rateLimited === limited) this.drops.invalid++
+    return message
+  }
+
+  private read(from: string, payload: unknown, authority: Authority, now: number): Message | undefined {
     if (!nodeId(from) || !(payload instanceof Uint8Array) || payload[1] !== PROTO) return
     const type = payload[0]
     const range = bounds.get(type)
