@@ -4,6 +4,8 @@ import {
 } from 'three/webgpu'
 import type { WebGPURenderer } from 'three/webgpu'
 import { layout } from '../game/layout'
+import type { Vec3 } from '../game/layout'
+import { params } from '../game/sim'
 import type { Inspection } from '../ui/Armory'
 import { poseAction } from './cycle'
 import { Operator } from './operator'
@@ -66,10 +68,42 @@ function footShadow() {
   grad.addColorStop(1, '#02080b00')
   c.fillStyle = grad
   c.fillRect(0, 0, 128, 128)
-  const material = new MeshBasicMaterial({ map: new CanvasTexture(canvas), transparent: true, depthWrite: false })
+  const map = new CanvasTexture(canvas)
+  map.colorSpace = SRGBColorSpace
+  const material = new MeshBasicMaterial({ map, transparent: true, depthWrite: false })
   const mesh = new Mesh(new PlaneGeometry(1.42, 1.15), material)
   mesh.rotation.x = -Math.PI / 2
   return mesh
+}
+
+/** Feed the match rig a repeating demonstration without sending commands to a game. */
+export function studioPose({ motion, slot, weapon, elapsed }: Pick<Inspection, 'motion' | 'slot' | 'weapon' | 'elapsed'>) {
+  const { alive, def, grounded, crouched, reloading } = layout.playerFlags
+  const config = params.weapons[weapon]
+  const position: Vec3 = [0, 0, 0]
+  const seconds = elapsed / 1000
+  let flags = alive | grounded | (slot < 3 ? 0 : def)
+  let shotSeq = 0, emptyChamber = false
+  if (motion === 'run' || motion === 'walk') {
+    position[2] = -seconds * config.moveSpeed * (motion === 'walk' ? params.move.walkMult : 1)
+  } else if (motion === 'strafe') {
+    position[0] = Math.sin(seconds * 2.4) * config.moveSpeed / 2.4
+  } else if (motion === 'crouch' && (elapsed + 420) % 2600 >= 1300) {
+    flags |= crouched
+  } else if (motion === 'reload' && weapon) {
+    const end = 360 + config.reloadSec * 1000
+    const time = elapsed % (end + 720)
+    shotSeq = Math.floor((elapsed + end + 720 - 200) / (end + 720))
+    emptyChamber = time >= 200 && time < end
+    if (time >= 360 && time < end) flags |= reloading
+  } else if (motion === 'fire') {
+    const count = weapon && config.automatic ? 5 : 1
+    const interval = config.fireIntervalTicks * 1000 / params.tickRate
+    const period = Math.max(1300, interval * count + 690)
+    const time = Math.max(0, elapsed - 240)
+    if (elapsed >= 240) shotSeq = Math.floor(time / period) * count + Math.min(count, Math.floor((time % period) / interval) + 1)
+  }
+  return { position, slot, weaponId: weapon, flags, yaw: 0, pitch: 0, shotSeq: shotSeq & 255, emptyChamber }
 }
 
 export class EquipmentStudio {
@@ -77,7 +111,10 @@ export class EquipmentStudio {
   private readonly camera = new PerspectiveCamera(24, 1, 0.01, 60)
   private readonly operator: Operator
   private readonly rack = new Group()
+  private readonly track = new Group()
+  private lastPose?: Pick<Inspection, 'slot' | 'weapon' | 'motion' | 'elapsed'>
   private readonly floor = footShadow()
+  private readonly contacts = [this.floor.clone(), this.floor.clone()]
   private readonly backdrop = studioBackdrop()
   private readonly subject = new Vector3()
   private weapon = -1
@@ -86,7 +123,12 @@ export class EquipmentStudio {
   constructor(kit: Kit, private readonly model: ViewModel) {
     this.operator = new Operator(kit)
     this.stage.background = this.backdrop
-    this.stage.add(this.operator.root, this.rack, this.floor)
+    this.track.add(this.operator.root)
+    for (const shadow of this.contacts) {
+      shadow.material = this.floor.material.clone()
+      shadow.renderOrder = 1
+    }
+    this.stage.add(this.track, this.rack, this.floor, ...this.contacts)
     const light = (color: number, power: number, x: number, y: number, z: number) => {
       const lamp = new DirectionalLight(new Color(color), power)
       lamp.position.set(x, y, z)
@@ -107,13 +149,27 @@ export class EquipmentStudio {
     const aspect = view.width / view.height
     let fit: number
     if (actor) {
-      const { alive, def, grounded } = layout.playerFlags
-      operator.displayWeapon(weapon, this.model)
-      operator.pose({ position: [0, 0, 0], flags: alive | grounded | (slot < 3 ? 0 : def), slot,
-        yaw: 0, pitch: 0, shotSeq: 0, weaponId: weapon }, slot < 3, 0, true)
-      fit = Math.max(1.92, 1.13 / aspect)
-      subject.set(-0.025, 0.887 + (1 - 1 / zoom) * 0.98, -0.047)
+      const last = this.lastPose
+      const restart = !last || last.slot !== slot || last.weapon !== weapon || last.motion !== view.motion
+      if (restart) operator.reset()
+      if (restart || last.elapsed !== view.elapsed) {
+        operator.displayWeapon(weapon, this.model)
+        operator.pose(studioPose(view), slot < 3, view.elapsed, view.motion === 'idle')
+        this.track.position.copy(operator.root.position).negate()
+        for (const [i, shadow] of this.contacts.entries()) {
+          const heading = operator.sole(i === 1, shadow.position)
+          const lift = Math.min(1, Math.max(0, shadow.position.y * 8))
+          shadow.position.y = 0.002
+          shadow.rotation.set(-Math.PI / 2, heading, 0, 'YXZ')
+          shadow.scale.set(0.22 + lift * 0.14, 0.46 + lift * 0.1, 1)
+          shadow.material.opacity = 0.96 - 0.65 * lift
+        }
+        this.lastPose = view
+      }
+      fit = Math.max(1.92, (view.motion === 'idle' ? 1.13 : 1.52) / aspect)
+      subject.set(-0.025, 0.887 + (1 - 1 / zoom) * (view.motion === 'crouch' ? 0.57 : 0.98), -0.047)
     } else {
+      this.lastPose = undefined
       if (weapon !== this.weapon) {
         const item = this.model.unheld(weapon)
         const box = new Box3().setFromObject(item)
@@ -124,9 +180,11 @@ export class EquipmentStudio {
         this.weapon = weapon
       }
       const action = rack.getObjectByName('action')
+      const lever = rack.getObjectByName('lever')
       const magazine = rack.getObjectByName('magazine')
       const open = weapon ? view.open : 0
       if (action instanceof Mesh) poseAction(action, weapon, open, weapon === 4 ? 0.86 * open : 0)
+      if (lever) lever.position.z = (weapon === 2 ? 44 : 46) * open
       const drop = (weapon === 1 ? 126 : 95) * open
       if (magazine) magazine.position.set(0, -drop, (weapon === 1 ? 26 : weapon === 3 ? -19 : 0) * open)
       fit = Math.max((this.span.y + drop / 1000 + this.span.z * 0.21) * 1.13,
@@ -135,6 +193,7 @@ export class EquipmentStudio {
     }
     rack.visible = !actor
     operator.root.visible = this.floor.visible = actor
+    for (const shadow of this.contacts) shadow.visible = actor
     // Frame using the visible space between the real controls. Camera moves, model stays lit.
     const yaw = (actor ? 2.68 : -1.18) - view.yaw
     const pitch = (actor ? 0.066 : 0.18) + view.pitch
@@ -150,6 +209,7 @@ export class EquipmentStudio {
   dispose() {
     this.operator.dispose()
     this.backdrop.dispose()
+    for (const shadow of this.contacts) shadow.material.dispose()
     this.floor.material.map?.dispose()
     this.floor.material.dispose()
     this.floor.geometry.dispose()

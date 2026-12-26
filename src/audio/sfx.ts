@@ -2,6 +2,7 @@ import { gunfire, reloadLatch, wall } from './cues'
 import { broadcastCue } from './commentary'
 import type { Eliminations } from '../game/highlights'
 import { Radio, decodeMedia } from './radio'
+import { bolt, magazine, reloadDelay } from '../game/handling'
 import { layout, shutterState } from '../game/layout'
 import type { GameEvent, GameView, Vec3 } from '../game/layout'
 import type { Settings } from '../game/settings'
@@ -17,6 +18,11 @@ interface Request {
   priority: 0 | 1 | 2 | 3
   bus: Bus
   weapon?: number
+  slot?: number
+  tick?: number
+  empty?: boolean
+  delay?: number
+  handling?: boolean
   chain?: number
   spatial?: { pan: number; level: number; occluded: boolean }
 }
@@ -27,6 +33,8 @@ interface Voice {
   nodes: AudioScheduledSourceNode[]
   chain: AudioNode[]
   end: number
+  // A weapon change cancels the handling, but the report still rings out.
+  handling?: { slot: number; weapon: number; bolt?: AudioBufferSourceNode }
 }
 
 const { eventKind: kind, playerFlags: flags } = layout
@@ -36,7 +44,12 @@ export class Sfx {
   private context?: AudioContext
   private radio?: Radio
   private roar: Partial<Record<'tag' | 'crystal' | 'surge' | 'victory', AudioBuffer>> = {}
-  private report?: AudioBuffer
+  private readonly reports: AudioBuffer[] = []
+  private readonly shotCounts = new Map<number, number>()
+  private readonly lastShots = new Map<number, { weapon: number; tick: number; predictedAt?: number }>()
+  private readonly predictedShots: { counter: number; weapon: number; at: number }[] = []
+  private readonly predictedCounters = new Map<number, number>()
+  private bolt?: AudioBuffer
   private breach?: AudioBuffer
   private lastScene?: GameView['header']
   private latch?: AudioBuffer
@@ -66,7 +79,10 @@ export class Sfx {
           void decodeMedia(context, name + '.wav').then(clip => { this.roar[name] = clip }).catch(() => {})
         }
         void decodeMedia(context, 'breach.wav').then(b => { this.breach = b }).catch(() => {})
-        void decodeMedia(context, 'report.wav').then(b => { this.report = b }).catch(() => {})
+        gunfire.forEach(({ clip }, id) => {
+          if (clip) void decodeMedia(context, clip).then(b => { this.reports[id] = b }).catch(() => {})
+        })
+        void decodeMedia(context, 'bolt.wav').then(b => { this.bolt = b }).catch(() => {})
         void decodeMedia(context, 'latch.wav').then(b => { this.latch = b }).catch(() => {})
         const master = context.createGain()
         this.master = master
@@ -102,38 +118,63 @@ export class Sfx {
   }
 
   frame(view: GameView, events: GameEvent[], ear: Vec3, yaw: number, chain = 1,
-    broadcast?: { kills: Eliminations; speed: number }) {
+    broadcast?: { kills: Eliminations; speed: number }, predictedShots?: Float32Array) {
     const context = this.context
     if (!context || context.state !== 'running' || !this.master) {
       this.pending.length = 0
       this.lastScene = undefined
+      this.predictedShots.length = 0
+      this.predictedCounters.clear()
       return
     }
     const now = context.currentTime
+    const h = view.header
+    const prev = this.lastScene
+    const changedScene = prev && (h.roundNo !== prev.roundNo || h.epoch !== prev.epoch || h.localSlot !== prev.localSlot)
+    if (changedScene || h.phase === layout.phase.buy) {
+      this.predictedShots.length = 0
+      this.predictedCounters.clear()
+      this.lastShots.clear()
+    }
+    while (this.predictedShots.length && now - this.predictedShots[0].at >= .5) this.predictedShots.shift()
+    for (const [counter, at] of this.predictedCounters) if (now - at >= .5) this.predictedCounters.delete(counter)
     this.radio?.frame(view, broadcast && broadcast.speed <= 1
       ? broadcastCue(view, this.lastScene, events, broadcast.kills) : undefined)
     this.master.gain.setTargetAtTime(this.settings.volume * this.settings.effectsVolume, now, 0.03)
     const local = view.header.localSlot
     const listener = view.view.spectateSlot === layout.none ? local : view.view.spectateSlot
+    for (const voice of this.voices) {
+      const handling = voice.handling
+      if (!handling) continue
+      const player = view.players.find(p => p.slot === handling.slot)
+      if (!player?.hp || player.weaponId !== handling.weapon || listener !== handling.slot ||
+          view.header.phase === layout.phase.buy || changedScene ||
+          (!handling.bolt && !(player.flags & flags.reloading))) {
+        if (handling.bolt) {
+          handling.bolt.stop()
+          voice.handling = undefined
+        } else this.release(voice)
+      }
+    }
     const isDef = Boolean((view.players.find((p) => p.slot === local)?.flags ?? 0) & flags.def)
     const critical = (sound: Sound) => this.pending.push({ sound, priority: 0, bus: 'critical' })
-    const place = (sound: Sound, at: Vec3, radius: number, priority: Request['priority'], listenerOwned = false, weapon?: number) => {
+    const place = (sound: Sound, at: Vec3, radius: number, priority: Request['priority'], listenerOwned = false, weapon?: number, slot?: number) => {
       const dx = at[0] - ear[0]
       const dz = at[2] - ear[2]
       const distance = Math.hypot(dx, dz)
       if (!listenerOwned && distance > radius) return
-      this.pending.push({
-        sound, weapon, priority, bus: listenerOwned ? 'self' : 'world',
+      const request: Request = {
+        sound, weapon, slot, priority, bus: listenerOwned ? 'self' : 'world',
         spatial: listenerOwned ? undefined : {
           pan: Math.max(-1, Math.min(1, (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(0.1, distance))),
           level: 1 / (1 + distance * (radius === Infinity ? 0.09 : 2 / radius)),
           occluded: !this.los(ear, at),
         },
-      })
+      }
+      this.pending.push(request)
+      return request
     }
     // Only audible state transitions count. A late snapshot or a seek can show already-open gates.
-    const h = view.header
-    const prev = this.lastScene
     this.lastScene = h
     if (prev && h.flags !== prev.flags && h.roundNo === prev.roundNo && h.epoch === prev.epoch &&
         h.tick > prev.tick && h.tick - prev.tick < params.tickRate && h.phase !== layout.phase.buy) {
@@ -144,6 +185,22 @@ export class Sfx {
         const point: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, face]
         place(damage === 2 ? 'breach' : 'crack', point, damage === 2 ? 26 : 16, 1)
       })
+    }
+    let started = 0
+    const own = view.players.find(player => player.slot === local)
+    if (predictedShots && own?.hp && listener === local &&
+        (h.phase === layout.phase.live || h.phase === layout.phase.bombPlanted)) {
+      for (let i = 0; i + 4 < predictedShots.length; i += 5) {
+        const counter = predictedShots[i], weapon = predictedShots[i + 1]
+        if (!Number.isInteger(counter) || counter < 0 || counter > 0xffff || !gunfire[weapon]?.clip ||
+            this.predictedCounters.has(counter) || started === 4 || !this.makeSpace(0, now)) continue
+        this.play({ sound: 'shot', priority: 0, bus: 'self', slot: local, weapon,
+          empty: view.local.magPrimary === 0, handling: own.weaponId === weapon }, now)
+        this.predictedShots.push({ counter, weapon, at: now })
+        this.predictedCounters.set(counter, now)
+        this.lastShots.set(local, { weapon, tick: h.tick & 0xffff, predictedAt: now })
+        started++
+      }
     }
     for (const [index, event] of events.entries()) {
       // Restoring a late joiner's field state must not replay historical sounds.
@@ -156,13 +213,30 @@ export class Sfx {
         ? [source[0], source[1] + 1.25, source[2]] : [source[0], source[1] + 0.15, source[2]]
       const spatial = (sound: Sound, radius: number, priority?: Request['priority'], weapon?: number,
         at = position, listenerOwned = self) => {
-        place(sound, at, radius, priority ?? (self ? 2 : enemy ? 1 : 3), listenerOwned, weapon)
+        return place(sound, at, radius, priority ?? (self ? 2 : enemy ? 1 : 3), listenerOwned, weapon, event.slotA)
       }
       switch (event.kind) {
         case kind.shot: {
           const range = params.weapons[event.arg]?.noiseRadius ?? 0
+          const key = 'shot/' + event.slotA + '/' + event.arg + '/' + event.tickLo
+          const heard = now - (this.recent.get(key) ?? -Infinity) < 2
+          const match = !heard && event.slotA === local
+            ? this.predictedShots.findIndex(shot => shot.weapon === event.arg) : -1
+          const predicted = match < 0 ? undefined : this.predictedShots.splice(match, 1)[0]
+          if (predicted) this.recent.set(key, now)
+          const previous = this.lastShots.get(event.slotA)
+          const forward = previous ? (event.tickLo - previous.tick) & 0xffff : 1
+          if (!predicted && !heard && forward > 0 && forward < 0x8000)
+            this.lastShots.set(event.slotA, { weapon: event.arg, tick: event.tickLo })
           if (event.arg === 0) spatial('blade', 2)
-          else if (range > 0) spatial('shot', range, undefined, event.arg)
+          else if (range > 0 && !predicted && !heard) {
+            const request = spatial('shot', range, self ? 0 : undefined, event.arg)
+            if (request) {
+              request.tick = event.tickLo
+              request.empty = self && listener === local && view.local?.magPrimary === 0
+              request.handling = !!owner?.hp && owner.weaponId === event.arg
+            }
+          }
           const next = events[index + 1]
           if (event.arg !== 0 && !(next?.slotA === event.slotA && next.tickLo === event.tickLo &&
               (next.kind === kind.hitBody || next.kind === kind.hitHead))) {
@@ -180,7 +254,21 @@ export class Sfx {
           break
         case kind.footstep: spatial('step', params.noise.footstepRadius); break
         case kind.land: spatial('step', params.noise.landRadius); break
-        case kind.reloadStart: spatial('reload', params.noise.reloadRadius, self ? 2 : 3, event.arg); break
+        case kind.reloadStart: {
+          if (!params.weapons[event.arg]?.reloadSec || self &&
+              (!owner?.hp || owner.weaponId !== event.arg || !(owner.flags & flags.reloading))) break
+          const request = spatial('reload', params.noise.reloadRadius, self ? 2 : 3, event.arg)
+          if (request) {
+            request.tick = event.tickLo
+            request.empty = self && listener === local &&
+              (event.arg === 1 ? view.local?.magPistol : view.local?.magPrimary) === 0
+            const shot = this.lastShots.get(event.slotA)
+            const age = shot?.weapon !== event.arg ? Infinity : shot.predictedAt === undefined
+              ? ((event.tickLo - shot.tick) & 0xffff) / params.tickRate * 1000 : (now - shot.predictedAt) * 1000
+            request.delay = reloadDelay(event.arg, request.empty, age) / 1000
+          }
+          break
+        }
         case kind.plantStart: spatial('interact', params.noise.interactRadius, self ? 2 : enemy ? 1 : 3); break
         case kind.defuseStart: spatial('interact', params.noise.interactRadius, 1); break
         case kind.bombBeep: spatial('beep', Infinity, 1); break
@@ -207,14 +295,15 @@ export class Sfx {
       }
     }
 
-    this.pending.sort((a, b) => a.priority - b.priority)
-    let started = 0
+    this.pending.sort((a, b) => a.priority - b.priority || Number(b.bus === 'self') - Number(a.bus === 'self'))
+    for (const [key, time] of this.recent) if (now - time > 2) this.recent.delete(key)
     let kept = 0
     for (const request of this.pending) {
-      const key = request.sound === 'shot' ? 'shot' + request.weapon : request.sound
-      if (now - (this.recent.get(key) ?? -Infinity) < 0.03) continue
+      const key = request.sound === 'shot' || request.sound === 'reload'
+        ? request.sound + '/' + request.slot + '/' + request.weapon + '/' + request.tick : request.sound
+      if (now - (this.recent.get(key) ?? -Infinity) < (request.tick === undefined ? 0.03 : 2)) continue
       if (started === 4 || !this.makeSpace(request.priority, now)) {
-        if (request.priority === 0) this.pending[kept++] = request
+        if (request.bus === 'critical') this.pending[kept++] = request
         continue
       }
       this.recent.set(key, now)
@@ -267,9 +356,10 @@ export class Sfx {
       voice.chain.push(panner)
     }
     output.connect(buses[request.bus])
-    if (request.priority === 0) {
-      const hitConfirm = request.sound === 'hit' || request.sound === 'head'
-      for (const bus of hitConfirm ? [buses.world] : [buses.world, buses.self]) {
+    if (request.bus === 'critical') {
+      // Make room for the confirmation without swallowing the player's initial attack.
+      const confirm = request.sound === 'hit' || request.sound === 'head' || request.sound === 'kill'
+      for (const bus of confirm ? [buses.world] : [buses.world, buses.self]) {
         bus.gain.cancelScheduledValues(now)
         bus.gain.setValueAtTime(duckGain, now)
         bus.gain.setValueAtTime(duckGain, now + 0.15)
@@ -313,26 +403,46 @@ export class Sfx {
       filter.frequency.exponentialRampToValueAtTime(end, now + start + duration)
       envelope(source, start, duration, level, filter)
     }
-    const sample = (buffer: AudioBuffer | undefined, rate: number, level: number, delay = 0) => {
+    const sample = (buffer: AudioBuffer | undefined, rate: number, level: number, delay = 0, offset = 0,
+      duration = buffer ? buffer.duration - offset : 0) => {
       if (!buffer) return
+      const length = Math.min(duration, buffer.duration - offset)
+      if (length <= 0) return
       const node = context.createBufferSource()
       node.buffer = buffer
       node.playbackRate.value = rate
       const gain = context.createGain()
       gain.gain.value = level
       node.connect(gain).connect(gate)
-      node.start(now + delay)
+      node.start(now + Math.max(0, delay), offset, length)
       voice.nodes.push(node)
       voice.chain.push(gain)
-      voice.end = Math.max(voice.end, now + delay + buffer.duration / rate)
+      voice.end = Math.max(voice.end, now + Math.max(0, delay) + length / rate)
+      return node
     }
     switch (request.sound) {
       case 'shot': {
-        const gun = gunfire[request.weapon ?? 1] ?? gunfire[1]
-        sample(this.report, gun.rate, gun.weight)
-        noise(gun.band, gun.time, gun.weight * (this.report ? 0.62 : 1))
-        tone(180, gun.time, gun.weight * 0.75, 60)
-        if (request.weapon === 4) noise(460, 0.6, 0.18, 'lowpass', 0.1)
+        const id = request.weapon!
+        const gun = gunfire[id]
+        const slot = request.slot!
+        const key = slot * gunfire.length + id
+        const count = this.shotCounts.get(key) ?? 0
+        this.shotCounts.set(key, count + 1)
+        const report = this.reports[id]
+        if (report) {
+          const spread = [1, 1.024, 0.977, 1.012, 0.967, 1.033, 0.988]
+          sample(report, gun.rate * spread[count % spread.length], gun.weight)
+        } else {
+          // Immediate fallback even if the player fires before decoding finishes.
+          noise(gun.band, gun.time * 1.35, gun.weight, 'bandpass', 0, gun.band * 0.48)
+          tone(218 - 18 * id, gun.time, gun.weight * 0.68, 60)
+          noise(620, gun.time * 1.6, gun.weight * 0.55, 'lowpass')
+        }
+        if (id === 4 && request.bus === 'self' && request.handling) {
+          const action = sample(this.bolt, 1, 0.43, bolt.sound / 1000, 0,
+            request.empty ? 0.423 : this.bolt?.duration)
+          if (action) voice.handling = { slot, weapon: id, bolt: action }
+        }
         break
       }
       case 'blade': noise(1600, 0.065, 0.12); break
@@ -360,10 +470,33 @@ export class Sfx {
         tone(this.step++ % 2 === 0 ? 87 : 93, 0.04, 0.09)
         break
       case 'reload': {
-        const duration = params.weapons[request.weapon ?? 1]?.reloadSec || 2.2
-        sample(this.latch, reloadLatch.rate, reloadLatch.weight)
-        sample(this.latch, 0.78, 0.33, duration * 0.86)
-        for (const [i, part] of [0, 0.45, 0.90].entries()) noise(1800 + 700 * i, 0.045, 0.17, 'bandpass', duration * part)
+        const duration = params.weapons[request.weapon!].reloadSec
+        const delay = Math.min(request.delay ?? 0, duration)
+        const span = duration - delay
+        const at = (fraction: number) => delay + span * fraction
+        // The latch transient is 27 ms into the recording.
+        sample(this.latch, reloadLatch.rate, reloadLatch.weight, at(magazine.out) - 0.027 / reloadLatch.rate, 0, 0.16)
+        sample(this.latch, 0.84, 0.36, at(request.empty ? magazine.dryIn : magazine.in) - 0.027 / 0.84, 0, 0.22)
+        if (!this.latch) {
+          noise(1530, 0.075, 0.12, 'bandpass', at(magazine.out), 720)
+          noise(880, 0.115, 0.14, 'bandpass', at(request.empty ? magazine.dryIn : magazine.in), 1860)
+        }
+        if (request.empty && this.bolt) {
+          if (request.weapon === 4) {
+            // Resume the held-open rifle at the feed stroke. The lock transient lands at `closed`.
+            const offset = (bolt.feed - bolt.sound) / 1000
+            const rate = (0.732 - offset) / (span * (magazine.closed - magazine.catch))
+            sample(this.bolt, rate, 0.43, at(magazine.catch), offset)
+          } else {
+            // The same recorded pull and lock follow the manual slide or charging handle.
+            const pullRate = (0.306 - 0.13) / (span * (magazine.pull - magazine.catch))
+            const weight = request.weapon === 1 ? 0.19 : 0.24
+            sample(this.bolt, pullRate, weight, at(magazine.catch), 0.13, 0.215)
+            const lockRate = request.weapon === 1 ? 1.4 : 1.25
+            sample(this.bolt, lockRate, weight * 1.3, at(magazine.closed) - (0.732 - 0.68) / lockRate, 0.68, 0.18)
+          }
+        } else if (request.empty) noise(2850, 0.055, 0.18, 'bandpass', at(magazine.closed), 1450)
+        if (request.bus === 'self') voice.handling = { slot: request.slot!, weapon: request.weapon! }
         break
       }
       case 'crack':
@@ -410,6 +543,10 @@ export class Sfx {
     this.radio?.reset()
     this.pending.length = 0
     this.recent.clear()
+    this.shotCounts.clear()
+    this.lastShots.clear()
+    this.predictedShots.length = 0
+    this.predictedCounters.clear()
   }
 
   dispose() {

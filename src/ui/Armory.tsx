@@ -1,10 +1,13 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Layers, Move, RotateCcw, ZoomIn, ZoomOut } from 'lucide-preact'
+import { ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, Layers, Move, Pause, Play, RotateCcw, ZoomIn, ZoomOut } from 'lucide-preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { params } from '../game/sim'
 import { playerNames } from '../lab/arena'
 import './armory.css'
 
+export type Motion = 'idle' | 'walk' | 'run' | 'strafe' | 'crouch' | 'fire' | 'reload'
+
 export type Inspection = {
+  motion: Motion; elapsed: number
   subject: 'operator' | 'weapon'; slot: number; weapon: number
   yaw: number; pitch: number; zoom: number; open: number; width: number; height: number; center: number
 }
@@ -18,34 +21,42 @@ export function Armory({ draw, back }: { draw: (view: Inspection) => void; back:
   const [weapon, setWeapon] = useState(halcyon)
   const [zoom, setZoom] = useState(1)
   const [open, setOpen] = useState(false)
+  const [motion, setMotion] = useState<Motion>('idle')
+  const [paused, setPaused] = useState(false)
+  const clock = useRef({ elapsed: 0, last: 0 })
   const stage = useRef<HTMLDivElement>(null)
   const current = useRef({ yaw: 0, pitch: 0, zoom: 1, open: 0 })
   const target = useRef({ yaw: 0, pitch: 0, zoom: 1, open: 0 })
-  const view = useRef({ subject, slot, weapon })
+  const view = useRef({ subject, slot, weapon, motion, paused })
   const painter = useRef(draw)
   const wake = useRef<() => void>(() => {})
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   painter.current = draw
-  view.current = { subject, slot, weapon }
+  view.current = { subject, slot, weapon, motion, paused }
 
   useLayoutEffect(() => {
     const area = stage.current!
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     let frame = 0
     let last = ''
-    const render = () => {
+    const render = (now = performance.now()) => {
       frame = 0
-      let moving = false
+      const { paused, motion, ...selection } = view.current
+      const playing = motion !== 'idle' && !paused
+      const time = clock.current
+      if (playing && time.last) time.elapsed += Math.min(100, Math.max(0, now - time.last))
+      time.last = playing ? now : 0
+      let moving = playing
       for (const key of ['yaw', 'pitch', 'zoom', 'open'] as const) {
         const gap = target.current[key] - current.current[key]
         if (reduced.matches || Math.abs(gap) < .0002) current.current[key] = target.current[key]
         else { current.current[key] += gap * .28; moving = true }
       }
       const box = area.getBoundingClientRect()
-      const inspection: Inspection = { ...view.current, ...current.current,
+      const inspection: Inspection = { ...selection, ...current.current, motion, elapsed: time.elapsed,
         width: box.width, height: box.height, center: box.top + box.height / 2 }
-      const next = JSON.stringify(inspection)
-      if (next !== last) { painter.current(inspection); last = next }
+      const next = playing ? '' : JSON.stringify(inspection)
+      if (playing || next !== last) { painter.current(inspection); last = next }
       if (moving) frame = requestAnimationFrame(render)
     }
     wake.current = () => { if (!frame) frame = requestAnimationFrame(render) }
@@ -75,9 +86,12 @@ export function Armory({ draw, back }: { draw: (view: Inspection) => void; back:
   }, [])
 
   useLayoutEffect(() => {
+    clock.current = { elapsed: 0, last: 0 }
+  }, [motion, weapon, slot])
+  useLayoutEffect(() => {
     target.current.open = subject === 'weapon' && weapon && open ? 1 : 0
     wake.current()
-  }, [subject, slot, weapon, draw, open])
+  }, [subject, slot, weapon, draw, open, motion, paused])
 
   const changeZoom = (next: number) => {
     target.current.zoom = clamp(Math.round(next * 1e4) / 1e4, 1, 2.4)
@@ -87,6 +101,8 @@ export function Armory({ draw, back }: { draw: (view: Inspection) => void; back:
   const reset = () => {
     target.current = { yaw: 0, pitch: 0, zoom: 1, open: 0 }
     setZoom(1)
+    setMotion('idle')
+    setPaused(false)
     setOpen(false)
     wake.current()
   }
@@ -156,9 +172,40 @@ export function Armory({ draw, back }: { draw: (view: Inspection) => void; back:
         <div class="tc-armory-tools">
           {subject === 'weapon' && weapon > 0 && <button type="button" class="tc-armory-action" aria-pressed={open}
             onClick={() => setOpen(!open)}><Layers size={15} aria-hidden="true" />Action view</button>}
-          {subject === 'operator' && <label class="tc-armory-held">Held weapon<select value={weapon} onChange={e => setWeapon(Number(e.currentTarget.value))}>
-            {params.weapons.map((w, i) => <option key={w.name} value={i}>{w.name}</option>)}
-          </select></label>}
+          {subject === 'operator' && <div class="tc-armory-pose">
+            <label class="tc-armory-held"><span>Held weapon</span>
+              <select aria-label="Held weapon" value={weapon} onChange={e => {
+                const id = Number(e.currentTarget.value)
+                if (!id && motion === 'reload') setMotion('idle')
+                setWeapon(id)
+              }}>
+                {params.weapons.map((w, i) => <option key={w.name} value={i}>{w.name}</option>)}
+              </select>
+              <ChevronDown aria-hidden="true" />
+            </label>
+            <label class="tc-armory-held"><span>Motion</span>
+              <select aria-label="Motion" value={motion} onChange={e => {
+                setMotion(e.currentTarget.value as Motion)
+                setPaused(matchMedia('(prefers-reduced-motion: reduce)').matches)
+              }}>
+                <option value="idle">At rest</option>
+                <option value="walk">Walk</option>
+                <option value="run">Run</option>
+                <option value="strafe">Strafe</option>
+                <option value="crouch">Crouch</option>
+                <option value="fire">{weapon === 4 ? 'Bolt action' : weapon ? 'Fire' : 'Strike'}</option>
+                {weapon > 0 && <option value="reload">Reload</option>}
+              </select>
+              <ChevronDown aria-hidden="true" />
+            </label>
+            <button type="button" class="tc-armory-play" aria-label={paused || motion === 'idle' ? 'Play motion' : 'Pause motion'}
+              onClick={() => {
+                if (motion === 'idle') { setMotion('run'); setPaused(false) }
+                else setPaused(!paused)
+              }}>
+              {paused || motion === 'idle' ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+            </button>
+          </div>}
           <div class="tc-armory-zoom" role="group" aria-label="View controls">
             <button type="button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => changeZoom(zoom - .2)}><ZoomOut aria-hidden="true" /></button>
             <output aria-label="Zoom">{Math.round(zoom * 100)}%</output>

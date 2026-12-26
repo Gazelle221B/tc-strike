@@ -15,7 +15,8 @@ const decalCount = 128
 const tracerLife = 60
 const sparkLife = 140
 
-interface Tracer { from: Vector3; to: Vector3; time: number }
+interface Emitter { update: (point: Vector3) => void; origin: Vector3 }
+interface Tracer { from: Vector3; to: Vector3; time: number; local: boolean }
 interface Impact { position: Vector3; surface?: Vector3; time: number }
 interface Burst { position: Vector3; time: number; color: Color }
 
@@ -60,6 +61,7 @@ export class Effects {
   private readonly light = new PointLight('#ffc978', 0, 2, 2)
   private readonly stamp = new Object3D()
   private readonly direction = new Vector3()
+  private readonly start = new Vector3()
   private readonly alignment = new Quaternion()
   private traceIndex = 0
   private impactIndex = 0
@@ -69,7 +71,7 @@ export class Effects {
   private readonly echoes: Mesh<RingGeometry, MeshBasicMaterial>[]
   private readonly explosion = new Mesh(new SphereGeometry(1, 24, 16),
     new MeshBasicMaterial({ color: '#fff', transparent: true, depthWrite: false, fog: false }))
-  private readonly remoteFlashes: { sprite: Sprite; at: number }[]
+  private readonly remoteFlashes: { sprite: Sprite; at: number; emitter?: Emitter }[]
   private remoteIndex = 0
   private explosionAt = -Infinity
 
@@ -110,9 +112,11 @@ export class Effects {
     viewScene.add(this.flash, this.light)
   }
 
-  shot(from: Vector3, position: Vec3, now: number, local: boolean, worldHit: boolean, trail = true, flash = trail) {
+  shot(from: Vector3, position: Vec3, now: number, local: boolean, worldHit: boolean, trail = true, flash = trail,
+    follow?: (point: Vector3) => void) {
     const to = new Vector3(...position)
-    if (trail) this.traces[this.traceIndex++ % tracerCount] = { from, to, time: now }
+    const origin = trail ? from.clone() : undefined
+    if (origin) this.traces[this.traceIndex++ % tracerCount] = { from: origin, to, time: now, local }
     const surface = worldHit ? surfaceNormal(position) : undefined
     if (surface) {
       // A persistent wall decal would float in the aperture after the shutter gives way.
@@ -126,6 +130,7 @@ export class Effects {
     } else {
       const flash = this.remoteFlashes[this.remoteIndex++ % this.remoteFlashes.length]
       flash.sprite.position.copy(from)
+      flash.emitter = follow && origin ? { update: follow, origin } : undefined
       flash.at = now
     }
   }
@@ -152,7 +157,7 @@ export class Effects {
   }
 
   update(now: number, muzzle: Vector3, showFlash: boolean, echoes: Echo[], enemyColor: string,
-    camera: PerspectiveCamera, los: (from: Vec3, to: Vec3) => boolean, groundEcho?: (position: Vec3, progress: number) => void) {
+    camera: PerspectiveCamera, los: (from: Vec3, to: Vec3) => boolean, groundEcho?: (position: Vec3, progress: number) => void, localMuzzle?: Vector3) {
     this.enemy.set(enemyColor)
     const eye = camera.position.toArray()
     let ring = 0
@@ -190,15 +195,39 @@ export class Effects {
       this.explosion.scale.setScalar(this.reduced ? 2.6 : 0.12 + 13 * blast)
       this.explosion.material.opacity = this.reduced ? 0.5 : 0.94 * (1 - blast)
     }
-    for (const flash of this.remoteFlashes) flash.sprite.visible = now - flash.at < 50
+    for (const flash of this.remoteFlashes) {
+      flash.sprite.visible = now - flash.at < 50
+      if (now - flash.at >= tracerLife) flash.emitter = undefined
+      if (flash.emitter) {
+        flash.emitter.update(flash.emitter.origin)
+        flash.sprite.position.copy(flash.emitter.origin)
+      }
+    }
     let lines = 0
     for (const trace of this.traces) {
       if (!trace || now - trace.time >= tracerLife) continue
-      const length = this.direction.subVectors(trace.to, trace.from).length()
+      // A short-lived local streak remains attached as recoil moves the viewmodel.
+      // The far endpoint is the simulation's unchanged hit position.
+      if (trace.local && showFlash && localMuzzle) trace.from.copy(localMuzzle)
+      const start = this.start.copy(trace.from)
+      let width = trace.local ? 0.003 : 0.018
+      if (trace.local) {
+        // When standing flush against cover, draw the near end in front of the
+        // wall on the same screen ray. Keep the impact and apparent width fixed.
+        const endDepth = -this.direction.copy(trace.to).applyMatrix4(camera.matrixWorldInverse).z
+        if (endDepth <= camera.near) continue
+        const depth = -this.direction.copy(start).applyMatrix4(camera.matrixWorldInverse).z
+        if (depth > endDepth * 0.85) {
+          const factor = Math.max(camera.near, endDepth * 0.85) / depth
+          start.lerp(camera.position, 1 - factor)
+          width *= factor
+        }
+      }
+      const length = this.direction.subVectors(trace.to, start).length()
       if (length === 0) continue
       this.stamp.quaternion.copy(this.alignment.setFromUnitVectors(vertical, this.direction.divideScalar(length)))
-      this.stamp.position.copy(trace.from).lerp(trace.to, 0.5)
-      this.stamp.scale.set(0.018, length, 0.018)
+      this.stamp.position.copy(start).lerp(trace.to, 0.5)
+      this.stamp.scale.set(width, length, width)
       this.stamp.updateMatrix()
       this.tracer.setMatrixAt(lines++, this.stamp.matrix)
     }

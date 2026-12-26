@@ -51,13 +51,27 @@ describe('ReelRecorder', () => {
     for (let tick = 1; tick <= last; tick++) recorder.push(world(tick), [event(tick)])
     const reel = recorder.finish()!
     expect(reel.durationMs).toBeGreaterThan(19_900)
-    expect(reel.durationMs).toBeLessThanOrEqual(reelLimits.durationMs)
+    expect(reel.durationMs).toBeLessThanOrEqual(20_000)
     const rate = (reel.frames.length - 1) / (reel.durationMs / 1000)
     expect(rate).toBeGreaterThan(12)
     expect(rate).toBeLessThan(16)
     const first = reel.frames[0].view.header.tick
     expect(reel.events.map((e) => e.event.tickLo)).toEqual(Array.from({ length: last - first + 1 }, (_, i) => first + i))
     expect(() => parseReel(reel)).not.toThrow()
+  })
+
+  it('retains a broadcast clutch for 25 seconds without changing ordinary recordings', () => {
+    const ordinary = new ReelRecorder()
+    const broadcast = new ReelRecorder(25)
+    for (let tick = 0; tick <= 64 * 40; tick++) {
+      ordinary.push(world(tick), [])
+      broadcast.push(world(tick), [])
+    }
+    expect(ordinary.finish()!.durationMs).toBe(20_000)
+    const reel = broadcast.finish()!
+    expect(reel.durationMs).toBe(25_000)
+    expect(reel.frames.length).toBeLessThanOrEqual(reelLimits.frames)
+    expect(parseReel(reel).durationMs).toBe(25_000)
   })
 
   it('stays within the frame limit whatever the frame timing', () => {

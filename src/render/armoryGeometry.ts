@@ -57,6 +57,11 @@ export class Forge {
   finish: Finish = 'auto'
   joint = 0
 
+  /** Another writer to these same vertex/index arrays, with its own finish and rigid skin joint. */
+  part(joint: number) {
+    return Object.assign(new Forge(), this, { joint })
+  }
+
   private face(points: Vector3[], color: number, smooth?: Vector3[], print?: number, seams = 0) {
     const base = this.positions.length / 3
     normal.subVectors(points[1], points[0]).cross(edge.subVectors(points[2], points[0])).normalize()

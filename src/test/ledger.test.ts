@@ -166,22 +166,22 @@ describe('receipts', () => {
     await expect(ledger.importReceipt('あ'.repeat(ledger.maxReceiptBytes / 2))).rejects.toEqual(code('too-large'))
   })
 
-  it('fits the largest reel into the size limit', async () => {
+  it('fits the largest broadcast reel into the size limit', async () => {
     const frame = structuredClone(match.reel.frames[0]) as any
     const { header } = frame.view
     const long = -123.45678710937501
     frame.view.players = Array.from({ length: 10 }, (_, slot) => ({
       ...frame.view.players[0], slot, position: [long, long, long], yaw: 65_535, pitch: -32_767 }))
-    const recorder = new ReelRecorder()
+    const recorder = new ReelRecorder(25)
     const event = { kind: 67, slotA: 255, slotB: 255, arg: 255, tickLo: 65_535, position: [long, long, long], source: [long, long, long] }
-    for (let tick = 0; tick <= 1280; tick++) {
+    for (let tick = 0; tick <= 1600; tick++) {
       header.tick = 4_000_000_000 + tick
-      recorder.push(frame.view, Array(tick % 6 ? 3 : 4).fill(event))
+      recorder.push(frame.view, Array(tick % 6 ? 2 : 3).fill(event))
     }
     const reel = recorder.finish()!
     expect(reel.frames.length).toBeGreaterThan(reelLimits.frames - 3)
     const text = ledger.exportReceipt(await ledger.createReceipt(summary(), reel))
-    await expect(ledger.importReceipt(text)).resolves.toMatchObject({ reel: { durationMs: 20_000 } })
+    await expect(ledger.importReceipt(text)).resolves.toMatchObject({ reel: { durationMs: 25_000 } })
   })
 })
 

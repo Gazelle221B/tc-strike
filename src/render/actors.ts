@@ -7,7 +7,10 @@ import { enemyHex } from '../game/settings'
 import type { Settings } from '../game/settings'
 import { params } from '../game/sim'
 import { Operator, operatorKit } from './operator'
-import { Casings, cycleAction } from './cycle'
+import { Casings } from './cycle'
+import { Carry } from './carry'
+import { handleWeapon } from './handlingPose'
+import { bolt, reloadDelay } from '../game/handling'
 import { buildWeapon, reach, support } from './armory'
 import { Forge, graphite, ink, ivory, orange, rubber, sides, silver, steel } from './armoryGeometry'
 
@@ -48,7 +51,7 @@ export class Actors {
   private readonly bomb = charge()
   private color = ''
 
-  constructor(scene: Scene, settings: Settings) {
+  constructor(scene: Scene, settings: Settings, private readonly reduced = false) {
     this.palette(settings)
     scene.add(this.bomb.root, ...this.models.map(m => m.root))
   }
@@ -72,6 +75,10 @@ export class Actors {
     for (const actor of this.models) actor.reset()
   }
 
+  muzzle(slot: number, weapon: number, out: Vector3) {
+    return this.models[slot]?.muzzle(weapon, out)
+  }
+
   update(view: GameView, cameraSlot: number, settings: Settings, pulse: boolean, now: number, broadcast = false, showcase = false) {
     this.palette(settings)
     const { bombState, bombPosition } = view.header
@@ -81,10 +88,13 @@ export class Actors {
     const local = view.players.find(p => p.slot === view.header.localSlot)
     let visible = 0
     for (const player of view.players) {
-      if (player.slot === cameraSlot || !(player.flags & flags.alive)) continue
+      if (player.slot === cameraSlot) continue
+      const actor = this.models[player.slot]
+      if (player.flags & flags.alive) {
+        const friendly = broadcast ? !(player.flags & flags.def) : !!local && !((local.flags ^ player.flags) & flags.def)
+        actor.pose(player, friendly, now, showcase, this.reduced)
+      } else if (showcase || this.reduced || !actor.down(player.slot, now)) continue
       visible |= 1 << player.slot
-      const friendly = broadcast ? !(player.flags & flags.def) : !!local && !((local.flags ^ player.flags) & flags.def)
-      this.models[player.slot].pose(player, friendly, now, showcase)
     }
     for (let i = 0; i < this.models.length; i++) if (!(visible & (1 << i))) this.models[i].root.visible = false
   }
@@ -101,9 +111,11 @@ export class ViewModel {
   private swayX = 0
   private swayY = 0
   private readonly cases: Casings
+  private readonly carry = new Carry()
   private inspection = 0
   private lastSeq = -1
   private slashedAt = -Infinity
+  private reloadAt = -Infinity
 
   constructor(scene: Scene, finish: ReturnType<typeof operatorKit>['material']) {
     this.models = reach.map((_, id) => {
@@ -123,12 +135,12 @@ export class ViewModel {
 
   // The inspection rack reuses the live first-person meshes without moving the game rig.
   unheld(id: number) {
-    const { model, slide, clip } = this.models[id]
+    const { model, slide, clip, lever } = this.models[id]
     const weapon = new Group()
-    for (const part of [model.children[0], slide, clip]) {
+    for (const part of [model.children[0], slide, clip, lever]) {
       if (!(part instanceof Mesh)) continue
       const copy = new Mesh(part.geometry, part.material)
-      copy.name = part === slide ? 'action' : part === clip ? 'magazine' : 'frame'
+      copy.name = part === slide ? 'action' : part === clip ? 'magazine' : part === lever ? 'lever' : 'frame'
       weapon.add(copy)
     }
     return weapon
@@ -137,8 +149,9 @@ export class ViewModel {
   reset() {
     if (this.models[this.lastWeapon]) this.models[this.lastWeapon].model.visible = false
     this.lastWeapon = this.lastSeq = -1
-    this.switchedAt = this.slashedAt = -Infinity
+    this.switchedAt = this.slashedAt = this.reloadAt = -Infinity
     this.lastFrame = this.swayX = this.swayY = this.inspection = 0
+    this.carry.reset()
     this.cases.reset()
   }
 
@@ -146,54 +159,52 @@ export class ViewModel {
     now: number, shotAt: number, reduced: boolean) {
     const current = this.models[weapon]
     const spectate = view.view.spectateSlot !== layout.none
-    const player = spectate ? view.players.find(p => p.slot === view.view.spectateSlot) : undefined
-    const seq = player?.shotSeq ?? view.local.shotCounter
+    const player = view.players.find(p => p.slot === (spectate ? view.view.spectateSlot : view.header.localSlot))
+    const seq = spectate ? player?.shotSeq : view.local.shotCounter
     if (weapon !== this.lastWeapon) {
       if (this.models[this.lastWeapon]) this.models[this.lastWeapon].model.visible = false
       this.switchedAt = this.lastWeapon < 0 ? -Infinity : now
       this.lastWeapon = weapon
       this.inspection = 0
-      this.slashedAt = -Infinity
+      this.slashedAt = this.reloadAt = -Infinity
     } else if (weapon === 0 && seq !== this.lastSeq) this.slashedAt = now
-    this.lastSeq = seq
+    this.lastSeq = seq ?? -1
     this.group.visible = !scoped && !!current
-    if (!current) { this.cases.reset(); return }
+    if (!current) { this.cases.reset(); this.carry.reset(); return }
     current.model.visible = true
     const blade = weapon === 0, pistol = weapon === 1
-    const dip = reduced ? 0 : clamp(1 - (now - this.switchedAt) / 250) ** 2
+    const dip = reduced ? 0 : clamp(1 - (now - this.switchedAt) / (params.combat.switchSec * 1000)) ** 2
     const kick = reduced || blade || shotAt < this.switchedAt ? 0 : clamp(1 - (now - shotAt) / (weapon === 4 ? 235 : 103)) ** 2
     const slash = reduced ? 0 : Math.sin(clamp((now - this.slashedAt) / 410) * Math.PI) ** 2
-    const stride = reduced || spectate ? 0 : clamp(Math.hypot(view.local.velocity[0], view.local.velocity[2]) / 4)
-    const bob = 0.006 * Math.sin(now / 66) * stride
-    const reloadTime = (params.weapons[weapon]?.reloadSec ?? 0) * params.tickRate
-    const cycle = reduced || !reloadTime ? 0 : spectate ? (player && player.flags & flags.reloading ? 0.5 : 0)
-      : view.local.reloadLeft ? clamp(1 - view.local.reloadLeft / reloadTime) : 0
-    const reload = Math.sin(Math.PI * cycle)
-    const extract = Math.sin(Math.PI * clamp((cycle - 0.18) / 0.57)) ** 2
     const dt = Math.max(0, Math.min(100, now - this.lastFrame))
+    const carry = this.carry
+    if (reduced || spectate || !player || now < this.lastFrame || now - this.lastFrame > 250) carry.reset()
+    else carry.update(view.local.velocity, aim.yaw, !!(player.flags & flags.grounded), dt)
+    const age = shotAt < this.switchedAt ? Infinity : now - shotAt
+    const reloadMs = (params.weapons[weapon]?.reloadSec ?? 0) * 1000
+    const empty = !spectate && (pistol ? view.local.magPistol === 0 : view.local.magPrimary === 0)
+    // Only the local snapshot carries time remaining. Follow the remote reload flag in spectator views.
+    const reloading = !!(player && player.flags & flags.reloading)
+    if (!reloading) this.reloadAt = -Infinity
+    else if (this.reloadAt === -Infinity) this.reloadAt = now
+    const elapsed = !spectate && view.local.reloadLeft
+      ? reloadMs - view.local.reloadLeft * 1000 / params.tickRate : reloading ? now - this.reloadAt : 0
+    const delay = reloadDelay(weapon, empty, Math.max(0, age - elapsed))
+    const cycle = reduced || !reloadMs ? 0 : clamp((elapsed - delay) / (reloadMs - delay))
     const decay = Math.exp(-dt / 65)
     this.lastFrame = now
     this.swayX = reduced ? 0 : Math.max(-0.055, Math.min(0.055, this.swayX * decay + aim.swayX * 0.00036))
     this.swayY = reduced ? 0 : Math.max(-0.045, Math.min(0.045, this.swayY * decay + aim.swayY * 0.00032))
-    const age = shotAt < this.switchedAt ? Infinity : now - shotAt
-    if (current.slide) cycleAction(current.slide, weapon, age, !spectate && view.local.magPistol === 0, cycle, reduced)
-    if (current.clip) {
-      const take = clamp(Math.min(cycle / 0.18, (1 - cycle) / 0.25))
-      current.clip.position.set(-extract * 22, -extract * 219, extract * (pistol ? 36 : -36))
-      const dz = pistol ? 38 : support[weapon] - 137
-      current.weak.position.set(-15 * take, -(pistol ? 82 : weapon === 4 ? 42 : 79) * take, dz * take)
-        .add(current.clip.position)
-      current.weak.rotation.x = -take * 0.07
-    }
-    this.group.position.set((blade ? 0.191 : pistol ? 0.152 : 0.202) + this.swayX * 0.14 + stride * 0.007 * Math.cos(now / 132)
-      - slash * 0.27 - reload * 0.038, (blade ? -0.124 : pistol ? -0.119 : -0.179) + bob - dip * 0.22
-      - reload * 0.015 + this.swayY * 0.12 + kick * 0.008 + slash * 0.037,
-      (blade ? -0.402 : pistol ? -0.433 : -0.425) + kick * 0.046 - slash * 0.092)
+    this.group.position.set((blade ? 0.191 : pistol ? 0.152 : 0.202) + this.swayX * 0.14 + carry.x
+      - slash * 0.27, (blade ? -0.124 : pistol ? -0.119 : -0.179) + carry.y - dip * 0.22
+      + this.swayY * 0.12 + kick * 0.008 + slash * 0.037,
+      (blade ? -0.402 : pistol ? -0.433 : -0.425) + carry.z + kick * 0.046 - slash * 0.092)
     this.group.rotation.set((blade ? 0.205 : 0.042) + this.swayY - dip * 0.54 + kick * (pistol ? 0.18 : 0.077)
-      + reload * 0.031 - slash * 0.34, (blade ? 0.53 : pistol ? 0.201 : 0.162) + this.swayX + reload * 0.18 + slash * 0.64,
-      (blade ? -0.62 : -0.047) - reload * 0.81 - dip * 0.38 - slash * 0.55)
+      - slash * 0.34, (blade ? 0.53 : pistol ? 0.201 : 0.162) + this.swayX + slash * 0.64,
+      (blade ? -0.62 : -0.047) + carry.roll - dip * 0.38 - slash * 0.55)
+    if (!blade) handleWeapon(current, this.group, weapon, age, empty, cycle, reduced)
     // Let the player roll the lit side of the model into view. Never delay a shot or scope.
-    const cancel = spectate || scoped || cycle > 0 || age < 180 || now - this.slashedAt < 410
+    const cancel = spectate || scoped || reloading || age < (weapon === 4 ? bolt.ready : 180) || now - this.slashedAt < 410
     const look = aim.inspecting && !cancel && now - this.switchedAt > 200 ? 1 : 0
     this.inspection = cancel || reduced ? look : this.inspection + (look - this.inspection) * (1 - Math.exp(-dt / (look ? 105 : 45)))
     if (this.inspection > 0.002) {
@@ -209,7 +220,7 @@ export class ViewModel {
     if (blade) {
       // The balance hand stays in camera space during the cut, with its own recovery arc.
       current.weak.quaternion.copy(this.group.quaternion).invert()
-      current.weak.position.set(-0.204 - slash * 0.075, -0.163 - dip * 0.21 + bob * 0.7 - slash * 0.067, -0.43)
+      current.weak.position.set(-0.204 - slash * 0.075, -0.163 - dip * 0.21 + carry.y * 0.7 - slash * 0.067, -0.43)
         .sub(this.group.position).multiplyScalar(1000).applyQuaternion(current.weak.quaternion)
     }
     this.group.updateMatrix()

@@ -175,15 +175,16 @@ export class Session {
         const aim = { ...this.input.aim, inspecting: this.input.inspecting, swayX: this.input.mouseSway.x, swayY: this.input.mouseSway.y }
         this.input.mouseSway.x = this.input.mouseSway.y = 0
         const chain = this.streak.update(view, this.events)
+        const predictedShots = this.client ? sim.game.take_predicted_shots() : noPredictedShots
         if (this.started && player) {
           const yaw = view.view.spectateSlot === layout.none ? aim.yaw : decodeAngles(player.yaw, player.pitch).yaw
           const ear: Vec3 = [player.position[0], player.position[1] + view.view.eyeHeight, player.position[2]]
           this.updateEchoes(view, player, now)
-          this.audio.frame(view, this.events, ear, yaw, chain)
+          this.audio.frame(view, this.events, ear, yaw, chain, undefined, predictedShots)
           this.reel.push(view, this.events)
         }
         draw(view, aim, this.events, this.echoes, this.hint, now,
-          this.client ? sim.game.take_predicted_shots() : noPredictedShots, chain)
+          predictedShots, chain)
         this.events.length = 0
         if (view.header.phase === layout.phase.matchEnd && this.started && !this.finished) {
           this.finished = true
@@ -243,6 +244,7 @@ export class Session {
 
   private swapGame(slot: number, seed: number, client: boolean) {
     const game = this.sim.reset(seed, client ? 1 : 0)
+    this.audio.reset()
     this.reel.clear()
     this.streak.clear()
     this.seed = seed

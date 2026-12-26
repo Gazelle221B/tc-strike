@@ -10,14 +10,14 @@ export const radioMarks = {
   ja: [0, 3.32, 6.61, 7.93, 9.31, 10.60, 12.61, 14.71, 16.61, 18.57, 20.25, 21.64],
 }
 
-/** By weapon id. `rate` and `weight` drive report.wav, the rest shapes the synthesized layers over it. */
+/** One report per gun. The noise band and decay also work while the recordings load. */
 export const gunfire = [
-  { rate: 1, time: 0.06, band: 2400, weight: 0.16 },
-  { rate: 1.28, time: 0.08, band: 2100, weight: 0.31 },
-  { rate: 1.47, time: 0.06, band: 2900, weight: 0.29 },
-  { rate: 1, time: 0.14, band: 1300, weight: 0.42 },
-  { rate: 0.72, time: 0.30, band: 820, weight: 0.48 },
-]
+  { clip: '', rate: 1, time: 0, band: 0, weight: 0 },
+  { clip: 'p9.wav', rate: 1, time: 0.1, band: 2100, weight: 0.46 },
+  { clip: 'vesper.wav', rate: 1, time: 0.075, band: 2900, weight: 0.40 },
+  { clip: 'halcyon.wav', rate: 1, time: 0.14, band: 1300, weight: 0.55 },
+  { clip: 'longbow.wav', rate: 1, time: 0.30, band: 820, weight: 0.63 },
+] as const
 
 /** First latch.wav hit of a reload. */
 export const reloadLatch = { rate: 0.98, weight: 0.25 }

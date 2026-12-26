@@ -7,12 +7,12 @@ export const OCCLUDED_HZ = wall.hz
 export const EAR_HEIGHT = params.move.eye
 export const MUZZLE_HEIGHT = 1.25
 
-export interface Emitter { id: string; label: string; clip: 'report.wav' | 'latch.wav'; rate: number; gain: number; radius: number }
+export interface Emitter { id: string; label: string; clip: string; rate: number; gain: number; radius: number }
 
-/** The recorded layer of each sound. The match adds synthesized layers on top. */
+/** The same single-shot recordings and spatial gains used by the match mixer. */
 export const emitters: Emitter[] = [
   ...[3, 4, 1, 2].map((id): Emitter => ({
-    id: 'shot-' + id, label: params.weapons[id].name + ' shot', clip: 'report.wav',
+    id: 'shot-' + id, label: params.weapons[id].name + ' shot', clip: gunfire[id].clip,
     rate: gunfire[id].rate, gain: gunfire[id].weight, radius: params.weapons[id].noiseRadius,
   })),
   { id: 'reload', label: 'Reload latch', clip: 'latch.wav', rate: reloadLatch.rate, gain: reloadLatch.weight, radius: params.noise.reloadRadius },

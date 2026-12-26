@@ -135,6 +135,8 @@ describe('sound stage recordings', () => {
   })
 
   it('points at files that ship with the game', () => {
+    expect(tracks).toHaveLength(16)
+    expect(new Set(tracks.map(track => track.file)).size).toBe(tracks.length)
     for (const { file } of tracks) expect(readFileSync(new URL('../../public/media/' + file, import.meta.url)).length).toBeGreaterThan(1000)
   })
 })
@@ -183,7 +185,8 @@ describe('sound stage effect notes', () => {
     await sfx.resume()
     await new Promise(resolve => setTimeout(resolve))
     const view = { header: { localSlot: 0, winner: layout.winner.atk, scoreAtk, scoreDef: 0 }, view: { spectateSlot: layout.none },
-      players: [{ slot: 0, flags: 0 }] } as unknown as GameView
+      local: { magPrimary: 4, magPistol: 10 },
+      players: [{ slot: 0, hp: 100, weaponId: arg, flags: kind === layout.eventKind.reloadStart ? layout.playerFlags.reloading : 0 }] } as unknown as GameView
     const event = { kind, slotA: 0, slotB: 1, arg, tickLo: 1, position: [0, 0, 0], source: [0, 0, 0] } as unknown as GameEvent
     sfx.frame(view, [event], [0, 0, 0], 0, chain)
     sfx.dispose()
@@ -236,9 +239,12 @@ describe('sound stage effect notes', () => {
     expect(await files(kind.roundEnd)).toEqual(['victory.wav'])
     expect(await files(kind.roundEnd, 1, 99)).toContain('victory.wav')
     expect(use('victory.wav')).toMatch(/round.*match wins/i)
-    expect(await files(kind.shot, 1, 1, 1)).toEqual(['report.wav'])
-    expect((await played(kind.shot, 1, 1, 1))[0].rate).not.toBe((await played(kind.shot, 1, 1, 4))[0].rate)
-    expect(use('report.wav')).toMatch(/gunshots.*weapon/i)
+    for (const [weapon, file, name] of [[1, 'p9.wav', 'P-9'], [2, 'vesper.wav', 'Vesper'],
+      [3, 'halcyon.wav', 'Halcyon'], [4, 'longbow.wav', 'Longbow']] as const) {
+      expect((await played(kind.shot, 1, 1, weapon))[0]).toEqual({ file, rate: 1 })
+      expect(use(file)).toBe(name + ' gunshots')
+    }
+    expect(use('bolt.wav')).toMatch(/Longbow bolt action after a shot/i)
     expect(await files(kind.reloadStart, 1, 1, 1)).toEqual(['latch.wav'])
     expect(await files(kind.anchor)).toEqual(['latch.wav'])
     expect(use('latch.wav')).toMatch(/reloads.*traps/i)
@@ -250,8 +256,8 @@ describe('sound stage spatial rules', () => {
 
   /** Recorded layer by hand: [file, playback rate, gain]. */
   const recipes: Record<string, [string, number, number]> = {
-    'shot-1': ['report.wav', 1.28, 0.31], 'shot-2': ['report.wav', 1.47, 0.29], 'shot-3': ['report.wav', 1, 0.42],
-    'shot-4': ['report.wav', 0.72, 0.48], reload: ['latch.wav', 0.98, 0.25],
+    'shot-1': ['p9.wav', 1, 0.46], 'shot-2': ['vesper.wav', 1, 0.40], 'shot-3': ['halcyon.wav', 1, 0.55],
+    'shot-4': ['longbow.wav', 1, 0.63], reload: ['latch.wav', 0.98, 0.25],
   }
   it('demonstrates every gun and the reload with the intended recipe', () => {
     expect(Object.fromEntries(emitters.map(e => [e.id, [e.clip, e.rate, e.gain]]))).toEqual(recipes)

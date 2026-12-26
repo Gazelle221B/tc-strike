@@ -1,25 +1,24 @@
 import { Mesh, Vector3 } from 'three/webgpu'
-import type { Material, Matrix4, Scene } from 'three/webgpu'
+import type { Material, Matrix4, Object3D, Scene } from 'three/webgpu'
+import { bolt, boltCycle, magazine, rackPull, ramp } from '../game/handling'
 import { Forge } from './armoryGeometry'
 import { Smith, shade } from './armoryParts'
 
-const limit = (x: number) => Math.max(0, Math.min(1, x))
-function ramp(x: number, start: number, end: number) {
-  const p = limit((x - start) / (end - start))
-  return p * p * (3 - 2 * p)
+/** The slide stop leaves room for a short rearward tug to release it. */
+export function cycleAction(action: Object3D, id: number, age: number, empty: boolean, reload: number, reduced: boolean) {
+  if (id === 4) {
+    const bolt = boltCycle(age, empty, reload)
+    poseAction(action, id, reduced ? 0 : bolt.open, reduced ? 0 : bolt.lift)
+    return
+  }
+  const pull = empty && !reduced ? rackPull(reload) : 0
+  const latch = id === 1 && empty && (reduced || age > 21)
+    ? 0.76 * (1 - ramp(reload, magazine.pull, magazine.closed)) : 0
+  const shot = reduced ? 0 : ramp(age, 0, 22) - ramp(age, 33, id === 2 ? 74 : 92)
+  poseAction(action, id, Math.max(shot, id === 1 ? latch + 0.24 * pull : pull))
 }
 
-// Mechanical animation lives entirely on the presentation clock, including during replay.
-export function cycleAction(action: Mesh, id: number, age: number, empty: boolean, reload: number, reduced: boolean) {
-  const bolt = id === 4
-  const latch = id === 1 && empty && (reduced || age > 25) ? 1 - ramp(reload, 0.71, 0.84) : 0
-  const lift = !reduced && bolt ? 0.86 * (ramp(age, 90, 182) - ramp(age, 590, 732)) : 0
-  const open = reduced ? 0 : bolt ? ramp(age, 180, 320) - ramp(age, 420, 590)
-    : ramp(age, 0, 23) - ramp(age, 35, id === 2 ? 77 : 96)
-  poseAction(action, id, Math.max(open, latch), lift)
-}
-
-export function poseAction(action: Mesh, id: number, open: number, lift = 0) {
+export function poseAction(action: Object3D, id: number, open: number, lift = 0) {
   const travel = id === 1 ? 41 : id === 2 ? 32 : id === 3 ? 46 : 78
   // Rotate about the centre of the breech, not the grip origin.
   action.rotation.z = lift
@@ -57,10 +56,10 @@ export class Casings {
   }
 
   update(now: number, shot: number, weapon: number, matrix: Matrix4, suppressed: boolean) {
-    const born = shot + (weapon === 4 ? 260 : 18)
+    const born = shot + (weapon === 4 ? bolt.eject : 18)
     if (suppressed) {
       this.reset()
-      this.emittedAt = shot
+      if (now >= born) this.emittedAt = shot
       return
     }
     if (weapon && shot !== this.emittedAt && now >= born && now - born < 140) {
@@ -69,8 +68,8 @@ export class Casings {
       const phase = Math.sin(this.index * 12.21)
       item.born = born
       item.start.set(weapon === 1 ? -13 : -27, weapon === 1 ? 36 : 26,
-        weapon === 1 ? -74 : weapon === 4 ? -104 : -88).applyMatrix4(matrix)
-      item.velocity.set(-1.77 + 0.18 * phase, 0.22 + 0.17 * phase, 0.33 + 0.1 * phase)
+        weapon === 1 ? -74 : weapon === 4 ? -63 : -88).applyMatrix4(matrix)
+      item.velocity.set(-1.77 + 0.18 * phase, (weapon === 4 ? 0.87 : 0.22) + 0.17 * phase, 0.33 + 0.1 * phase)
       item.mesh.scale.set(0.001, 0.001, weapon === 4 ? 0.0019 : weapon === 3 ? 0.00155 : 0.001)
     }
     for (const { mesh, start, velocity, born: at } of this.pool) {

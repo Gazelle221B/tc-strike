@@ -40,7 +40,15 @@ async function armory(page) {
   const change = async name => { await click(page, name); await selected(name) }
   await selected('Rook')
   for (const name of ['Nori', 'Keel', 'Volt', 'Kite', 'Delta']) await change(name)
-  await panel.getByRole('combobox').selectOption('4')
+  await panel.getByRole('combobox', { name: 'Held weapon' }).selectOption('4')
+  const motion = panel.getByRole('combobox', { name: 'Motion' })
+  for (const pose of ['walk', 'run', 'strafe', 'crouch', 'fire', 'reload']) {
+    await motion.selectOption(pose)
+    await button(page, 'Pause motion').waitFor()
+    await page.waitForTimeout(pose === 'reload' ? 1500 : pose === 'fire' ? 850 : 220)
+  }
+  await click(page, 'Pause motion')
+  await click(page, 'Play motion')
   await click(page, 'Zoom in')
   assert.equal(await panel.locator('output').innerText(), '120%')
   const box = await stage.boundingBox()
@@ -66,10 +74,14 @@ async function armory(page) {
   await page.setViewportSize({ width: 390, height: 844 })
   await change('Operators')
   await change('Rook')
+  assert.equal(await motion.inputValue(), 'idle')
+  assert.equal(await motion.locator('option[value="reload"]').count(), 0)
+  await motion.selectOption('run')
+  await click(page, 'Pause motion')
   assert.ok(await panel.evaluate(e => e.scrollWidth <= e.clientWidth + 1))
   await click(page, 'Lobby')
   await home(page)
-  console.log('Armory: 6 operators, 5 weapons, action view, zoom, orbit and compact layout')
+  console.log('Armory: 6 operators, 5 weapons, 6 motions, pause/resume, action view, zoom, orbit and compact layout')
 }
 
 /** Measure actual scheduled clips, including the two taps into the same-tab spectator links. */
@@ -99,7 +111,7 @@ async function broadcast(page) {
   await page.goto(target)
   await button(page, 'Watch decider').waitFor()
   await click(page, 'Frame metrics')
-  await page.getByText(/26,165 ticks/).waitFor()
+  await page.getByText(/23,810 ticks/).waitFor()
   assert.deepEqual(await page.evaluate(() => window.calls), [])
   await click(page, 'Frame metrics')
   await click(page, 'Watch decider')
@@ -144,7 +156,7 @@ async function showmatch(page) {
   await score.getByText(/R01 · Live/).waitFor()
   await click(page, 'Pause')
   await click(page, 'Frame metrics')
-  await page.getByText(/LOCAL BOTS · SEED 2619/).waitFor()
+  await page.getByText(/LOCAL BOTS · SEED 2155/).waitFor()
   const ticks = async () => Number((await page.getByText(/ticks · 64 Hz/).textContent()).split(' ')[0].replaceAll(',', ''))
   const start = await ticks()
   await click(page, 'Next play')
@@ -170,12 +182,12 @@ async function showmatch(page) {
   const file = resolve(out, 'match.json')
   const data = await download(page, 'Save JSON', file)
   const { seed, result, reelSha256 } = data.receipt
-  assert.deepEqual([seed, result.rounds, result.scoreAtk, result.scoreDef], [2619, 13, 6, 7])
+  assert.deepEqual([seed, result.rounds, result.scoreAtk, result.scoreDef], [2155, 13, 6, 7])
   assert.match(reelSha256, /^[\da-f]{64}$/)
   assert.ok(data.reel.frames.length > 1 && data.reel.frames.every(f => f.view.header.roundNo === 13))
   await click(page, 'Lobby')
   await home(page)
-  console.log('Showmatch 2619: R13 6–6 → 6–7, final-round replay and signed export', data.signature.algorithm)
+  console.log('Showmatch 2155: R13 6–6 → 6–7, final-round replay and signed export', data.signature.algorithm)
   return { file, data }
 }
 
@@ -205,7 +217,7 @@ async function sound(page) {
   await click(page, /Sound stage/i)
   const tracks = page.getByRole('radiogroup', { name: 'Recording' }).getByRole('radio')
   await tracks.first().waitFor()
-  assert.equal(await tracks.count(), 12)
+  assert.equal(await tracks.count(), 16)
   for (const track of await tracks.all()) {
     await track.click()
     const id = await track.getAttribute('data-track')
@@ -215,13 +227,13 @@ async function sound(page) {
     assert.ok(files.has(id + '.wav') || files.has(id + '.mp3'), 'Missing audio response for ' + id)
   }
   page.off('response', record)
-  assert.equal(files.size, 12)
+  assert.equal(files.size, 16)
   const facing = page.getByRole('slider', { name: 'Direction you face' })
   await facing.press('ArrowRight')
   assert.equal(await facing.getAttribute('aria-valuenow'), '5')
   await click(page, 'Fire')
   const measurement = page.locator('output').filter({ hasText: /\d+\.\d dB measured/ })
-  console.log('Sound stage: 12 live measurements, spatial shot', await measurement.textContent())
+  console.log('Sound stage: 16 live measurements, spatial shot', await measurement.textContent())
   await click(page, 'Back')
   await lab(page)
   assert.equal(await tracks.count(), 0)

@@ -13,6 +13,7 @@ import { Actors, ViewModel } from './actors'
 import { EquipmentStudio } from './studio'
 import type { Inspection } from '../ui/Armory'
 import { Effects } from './fx'
+import { worldMuzzle } from './muzzle'
 import { addMap } from './world'
 import { Shutters } from './shutters'
 import { Operations, shutterHint } from '../game/operations'
@@ -97,6 +98,7 @@ export class GameRenderer {
   private readonly viewScene = new Scene()
   private readonly camera = new PerspectiveCamera(74, 1, 0.04, 160)
   private readonly viewCamera = new PerspectiveCamera(54, 1, 0.025, 10)
+  private readonly barrel = new Vector3()
   private readonly ops = new Operations()
   private readonly clouds: CloudLayer
   private readonly shutters: Shutters
@@ -126,7 +128,7 @@ export class GameRenderer {
     this.shutters = new Shutters(this.scene)
     this.clouds = new CloudLayer(this.scene)
     this.fields = new FieldRenderer(this.scene)
-    this.actors = new Actors(this.scene, settings)
+    this.actors = new Actors(this.scene, settings, this.reduced)
     this.viewScene.add(new HemisphereLight('#dfe8f0', '#4a5560', 2.5))
     this.model = new ViewModel(this.viewScene, this.actors.kit.material)
     this.effects = new Effects(this.scene, this.viewScene, enemyHex(settings), this.reduced)
@@ -243,7 +245,9 @@ export class GameRenderer {
     this.actors.update(view, cameraSlot, this.settings, now - this.beepAt < 140, now, options.broadcast, director?.lineup)
     this.renderer.shadowMap.enabled = this.settings.shadows
     this.resize(director ? (director.fov ?? 58) : effectiveFov(view, this.settings))
-    const muzzle = () => new Vector3(0.22, -0.17, -0.67).applyQuaternion(this.camera.quaternion).add(this.camera.position)
+    this.camera.updateMatrixWorld()
+    // Defer first-person effects until this frame's recoil and hand pose are known.
+    let localShots: { to: Vec3; impact: boolean; trail: boolean; flash: boolean }[] | undefined
     while (this.pendingShots.length && now - this.pendingShots[0].at >= 500) this.pendingShots.shift()
     if (view.header.phase === layout.phase.buy) this.resetShots()
     if (!spectate && player && player.hp > 0) {
@@ -252,21 +256,31 @@ export class GameRenderer {
         if (this.pendingShots.some((shot) => shot.counter === counter)) continue
         const endpoint: Vec3 = [x, y, z]
         this.pendingShots.push({ counter, weapon, endpoint, at: now })
-        this.effects.shot(muzzle(), endpoint, now, true, false)
+        localShots ??= []
+        localShots.push({ to: endpoint, impact: false, trail: true, flash: true })
         this.shotAt = now
       }
     }
-    events.forEach((event, index) => {
+    for (let index = 0; index < events.length; index++) {
+      const event = events[index]
       if (event.kind === kinds.shot && event.arg !== 0) {
         const shooter = view.players.find((p) => p.slot === event.slotA)
-        if (!shooter) return
+        if (!shooter) continue
         const own = event.slotA === cameraSlot
         const next = events[index + 1]
         const enemyHit = next?.slotA === event.slotA && next?.tickLo === event.tickLo &&
           (next.kind === kinds.hitBody || next.kind === kinds.hitHead)
-        const from = own
-          ? muzzle()
-          : new Vector3(...(event.source ?? shooter.position)).add(new Vector3(0, 1.33, 0))
+        if (!own) {
+          const origin = this.actors.muzzle(event.slotA, event.arg, this.barrel)
+          if (!origin) {
+            this.barrel.set(...(event.source ?? shooter.position))
+            this.barrel.y += shooter.flags & layout.playerFlags.crouched ? 0.88 : 1.33
+          }
+          const slot = event.slotA, id = event.arg
+          this.effects.shot(this.barrel, event.position, now, false, !enemyHit, true, true,
+            origin ? point => this.actors.muzzle(slot, id, point) : undefined)
+          continue
+        }
         // Reliable Shot events arrive in order. Match each confirmation to one shot of that weapon.
         const match = event.slotA === ownSlot ? this.pendingShots.findIndex((shot) => shot.weapon === event.arg) : -1
         const predicted = match < 0 ? undefined : this.pendingShots.splice(match, 1)[0]
@@ -274,12 +288,17 @@ export class GameRenderer {
         const correction = predicted !== undefined && Math.hypot(
           x - predicted.endpoint[0], y - predicted.endpoint[1], z - predicted.endpoint[2],
         ) >= 0.12
-        this.effects.shot(from, event.position, now, own, !enemyHit, !predicted || correction, !predicted)
-        if (own && !predicted) this.shotAt = now
+        localShots ??= []
+        localShots.push({ to: event.position, impact: !enemyHit, trail: !predicted || correction, flash: !predicted })
+        if (!predicted) this.shotAt = now
       }
       if (event.kind === kinds.hitBody || event.kind === kinds.hitHead) this.effects.hit(event.position, now)
-    })
+    }
     this.model.update(weapon, scoped, view, aim, now, this.shotAt, this.reduced)
+    const tip = this.model.muzzle(weapon)
+    if (scoped) this.barrel.set(0, 0, -0.5).applyMatrix4(this.camera.matrixWorld)
+    else if (!director) worldMuzzle(tip, this.viewCamera, this.camera, this.barrel)
+    if (localShots) for (const s of localShots) this.effects.shot(this.barrel, s.to, now, true, s.impact, s.trail, s.flash)
     const fields = this.visuals ?? []
     fields.length = 0
     const enemy = enemyHex(this.settings)
@@ -289,8 +308,8 @@ export class GameRenderer {
     this.shutterHits = director || spectate || options.broadcast || weapon <= 0 || view.header.phase === layout.phase.buy
       ? 0 : shutterHint(this.camera.position.toArray(), this.camera.rotation.y, this.camera.rotation.x,
         view.header.flags, fields, los)
-    this.effects.update(now, this.model.muzzle(weapon), !scoped && !director, echoes, enemy, this.camera, los,
-      (position, progress) => fields.push({ kind: 'echo', color: enemy, radius: 1.2, position, progress }))
+    this.effects.update(now, tip, !scoped && !director && weapon > 0, echoes, enemy, this.camera, los,
+      (position, progress) => fields.push({ kind: 'echo', color: enemy, radius: 1.2, position, progress }), this.barrel)
     this.clouds?.update(now, this.camera, this.settings.clouds, this.reduced)
     this.fields?.update(now, this.camera, fields, options.volumetric ?? this.settings.fields, this.reduced)
     this.renderer.autoClear = true

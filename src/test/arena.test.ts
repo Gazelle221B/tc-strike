@@ -94,7 +94,7 @@ it('calls a real comeback once, even when the viewer changes cameras mid-play', 
     const kills = new Eliminations()
     const calls: string[] = []
     let previous: GameView['header'] | undefined
-    advance(sim, 26165)
+    advance(sim, 23810)
     for (let i = 0; i < 3000; i++) {
       const events: GameEvent[] = []
       if (i) advance(sim, 1, events)
@@ -118,24 +118,25 @@ it('reaches the deciding round in the real WASM broadcast with a playable 1v3 de
   const sim = await botMatch(showSeed)
   const cuts = new Director(await botMatch(showSeed))
   const show = new Observer(sim, {} as GameRenderer)
-  const recorder = new ReelRecorder()
+  const recorder = new ReelRecorder(25)
   try {
     expect(cuts.nextPlay(0)).toBeGreaterThan(0)
     // Seek in real ticks. Never set a score, a winner or a scripted hit.
-    show.seek(26165, recorder)
+    show.seek(23810, recorder)
     const deciding = sim.readView(0, 1)
     expect(deciding.header).toMatchObject({ roundNo: 13, phase: phase.live, scoreAtk: 6, scoreDef: 6 })
-    show.seek(27930, recorder)
+    show.seek(25200, recorder)
     const before = sim.readView(0, 1)
     expect(before.players.filter(p => p.hp && (p.flags & f.def)).map(p => p.slot)).toEqual([0])
     expect(before.players.filter(p => p.hp && !(p.flags & f.def))).toHaveLength(3)
     expect(cuts.follow(before, -1)).toEqual({ slot: 0, aerial: false })
-    show.seek(29107, recorder)
+    show.seek(26794, recorder)
     expect(sim.readView(0, 1).header).toMatchObject({ phase: phase.matchEnd, reason: layout.reason.defuse, scoreAtk: 6, scoreDef: 7 })
     const reel = parseReel(recorder.finish())
-    expect(reel.durationMs).toBeGreaterThan(19000)
+    expect(reel.durationMs).toBeGreaterThan(24000)
     expect(reel.events.filter(e => e.event.kind === k.kill).map(e => e.event.slotA)).toEqual([0, 0, 0])
     expect(reel.events.filter(e => e.event.kind === k.shot).every(e => e.event.source)).toBe(true)
+    expect(reel.events.filter(e => e.event.kind === k.kill).map(e => [e.event.slotB, !!(e.event.arg & 128)])).toEqual([[4, true], [5, true], [3, true]])
     expect(show.kills.count(0)).toBe(3)
   } finally { cuts.dispose(); sim.game.free() }
 }, 15000)

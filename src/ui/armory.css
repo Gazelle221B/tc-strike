@@ -38,8 +38,11 @@
 .tc-armory .tc-armory-action { display: flex; align-items: center; gap: 8px; padding: 9px 13px; font-size: 13px;
   border: 1px solid var(--border); background: var(--glass-1); }
 .tc-armory .tc-armory-action[aria-pressed="true"] { color: #6fffe1; border-color: currentColor; background: #0c3738; }
-.tc-armory-held { display: flex; align-items: center; gap: 10px; color: var(--text-faint); font-size: 11px; }
-.tc-armory-held select { background: var(--glass-1); color: var(--paper); padding: 8px 12px; border-color: var(--border); font-size: 13px; min-width: 94px; }
+.tc-armory-pose { display: flex; align-items: center; gap: 14px; }
+.tc-armory-held { position: relative; display: flex; align-items: center; gap: 10px; color: var(--text-faint); font-size: 11px; }
+.tc-armory-held select { background: var(--glass-1); color: var(--paper); padding: 8px 30px 8px 12px; border-color: var(--border); font-size: 13px; min-width: 110px; }
+.tc-armory-held svg { position: absolute; right: 9px; width: 14px; pointer-events: none; }
+.tc-armory .tc-armory-play { width: 44px; padding: 0; border-color: var(--accent-line); color: var(--seafoam); background: var(--glass-1); }
 .tc-armory-held option { background: var(--ink); }
 .tc-armory-zoom { display: flex; align-items: center; }
 .tc-armory-zoom button { width: 44px; padding: 0; }
@@ -56,6 +59,10 @@
 .tc-armory-tip { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 12px 0 0; color: var(--text-faint); font-size: 11px; }
 .tc-armory-tip svg { width: 13px; height: 13px; }
 .tc-armory-tip span { margin-left: -3px; }
+@media (max-width: 920px) {
+  .tc-armory-held span { display: none; }
+  .tc-armory-pose { gap: 6px; }
+}
 @media (max-width: 720px) {
   .tc-armory-label { display: none; }
   .tc-armory-head { justify-content: space-between; gap: 12px; }
@@ -69,6 +76,15 @@
   .tc-armory-names button small { display: none; }
   .tc-armory-step { width: 28px; }
   .tc-armory-tip span { display: none; }
+}
+@media (max-width: 550px) {
+  .tc-armory-details:has(.tc-armory-pose) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; }
+  .tc-armory-tools:has(.tc-armory-pose) { display: contents; }
+  .tc-armory-pose { grid-area: 2 / 1 / 3 / 3; }
+  .tc-armory-pose label { flex: 1; min-width: 0; }
+  .tc-armory-held select { width: 100%; min-width: 0; }
+  .tc-armory-details:has(.tc-armory-pose) .tc-armory-count { display: none; }
+  .tc-armory-details:has(.tc-armory-pose) .tc-armory-zoom button { width: 36px; }
 }
 @media (max-width: 480px) {
   .tc-armory-tools { width: 100%; justify-content: space-between; }

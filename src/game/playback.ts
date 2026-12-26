@@ -44,6 +44,10 @@ export class Playback {
       view.view.recoilPitch = view.view.recoilYaw = 0
       view.local.reloadLeft = view.local.switchLeft = 0
       view.local.velocity = [0, 0, 0]
+      // The recording only has private ammo for the original player. A different
+      // POV must not lock open or rack its weapon using that player's empty magazine.
+      view.local.magPistol = view.local.magPrimary = -1
+      view.local.shotCounter = player.shotSeq
     }
     view.header.localSlot = slot
     view.view.spectateSlot = layout.none

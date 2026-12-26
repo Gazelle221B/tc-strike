@@ -171,8 +171,6 @@ function halcyon(g: Forge, fine: boolean, action: Forge) {
   if (fine) {
     // Forward charging slot and folded paddle.
     s.slab(shade, [[-196, 19], [-133, 19], [-131, 23], [-133, 27], [-196, 27], [-198, 23]], -31.5, 2.6, 0)
-    s.slab(parkerized, [[-160, 19.5], [-143, 19.5], [-139, 23], [-143, 26.5], [-160, 26.5]], -36, 9, 1.8)
-    s.slab(gunmetal, [[-158, 17], [-145, 17], [-141, 23], [-145, 29], [-158, 29]], -42, 6, 2)
     s.screw(-32.6, 14, 34, 5)
     // A single clipped shoulder rib leads into the rear cap.
     s.slab(gunmetal, [[-14, 20.5], [32, 20.5], [38, 23.5], [32, 26.5], [-14, 26.5], [-20, 23.5]], -32.4, 2.4, 0.9)
@@ -300,9 +298,6 @@ function vesper(g: Forge, fine: boolean, action: Forge) {
     s.slab(gunmetal, [[-12, -8.5], [7, -13], [12, -9], [7, -5], [-10, -5]], -36, 3.6, 1.1)
     // Forward charging handle runs in its own recessed channel.
     s.slab(shade, [[-188, 18], [-122, 18], [-120, 21.5], [-122, 25], [-188, 25], [-190, 21.5]], -30, 2.6, 0)
-    s.rod(parkerized, [-29, 21.5, -140], [-37, 21.5, -140], 7, 7, 12)
-    s.rod(char, [-36, 21.5, -140], [-49, 21.5, -140], 11, 12.5, 14)
-    s.rod(parkerized, [-48.6, 21.5, -140], [-50, 21.5, -140], 11, 9, 14)
     g.label('VS-2', [-31.5, -6, -48], 31, 10, 'left', 'white')
     g.label('SAFE', [-31.5, 3.2, 7], 14, 4.6, 'left', 'white')
     for (const z of [-22, -8, 6]) s.coat('steel').slab(shade, [[z, 29], [z + 5, 29], [z + 9, 35], [z + 4, 35]], -26, 3.2, 0)
@@ -403,6 +398,11 @@ function longbow(g: Forge, fine: boolean, action: Forge) {
   s.hull(char, [[-130, 28, 46, 41], [-28, 28, 46, 41]], box(0.86, 0.5))
   s.rail(44, -204, 40)
   // Bolt shroud and cocking marker are visible below the ocular.
+  // Rear section is exposed as the shroud moves back. Keep it connected through the full stroke.
+  shuttle.coat('steel').lathe(bare, [[-38, 32], [-30, 34], [32, 34], [38, 36]], 0, 14, fine ? 24 : 10)
+  if (fine) {
+    for (const z of [-22, 15, 20, 27]) shuttle.lathe(parkerized, [[z, 34.4], [z + 1.6, 34.4]], 0, 14, 24)
+  }
   shuttle.lathe(char, [[38, 50], [44, 52], [58, 49], [72, 37], [75, 33], [75, 21], [70, 19]], 0, 14, 28)
   shuttle.coat('paint').lathe(signal, [[69, 12], [73, 12], [73.8, 10.6]], 0, 14, 18)
   if (fine) {
@@ -413,6 +413,13 @@ function longbow(g: Forge, fine: boolean, action: Forge) {
   shuttle.rod(parkerized, [22, 4, 26], [54, -8, 31], 10, 9, 14)
   shuttle.rod(gunmetal, [52, -7, 31], [72, -20, 37], 9, 11, 14)
   action.loft(char, [76, -23, 38], [[-11, 8, 8], [-8, 18, 18], [0, 23, 23], [8, 18, 18], [11, 8, 8]], fine ? 16 : 8)
+  if (fine) {
+    shuttle.rod(bronze, [60, -12, 33], [63, -14, 34], 12.4, 12.4, 14)
+    for (let i = -1; i <= 1; i++) {
+      const y = -23 + i * 4
+      shuttle.rod(gunmetal, [76, y - 0.8, 38], [76, y + 0.8, 38], 23.8 - Math.abs(i) * 1.5, 23.8 - Math.abs(i) * 1.5, 16)
+    }
+  }
   for (const side of sides) {
     // Broad facets carry most of the finish; cuts and controls stay narrow.
     s.coat('paint').slab(olive, [[-190, -4], [-184, -30], [-105, -30], [-93, -13], [-90, -4]], side * 30, 4.6, 1.4)
@@ -552,6 +559,25 @@ function magazine(g: Forge, id: number, fine: boolean) {
   }
 }
 
+/** Non-reciprocating controls stay forward under automatic fire. */
+function charger(id: number, material: Material) {
+  if (id !== 2 && id !== 3) return
+  const g = new Forge()
+  const s = new Smith(g, true).coat('steel')
+  if (id === 2) {
+    s.rod(parkerized, [-29, 21.5, -177], [-45, 21.5, -177], 8, 8, 12)
+    s.rod(char, [-41, 21.5, -177], [-62, 21.5, -177], 14, 16, 14)
+    for (let x = -44; x >= -60; x -= 4) s.rod(gunmetal, [x, 21.5, -177], [x - 2, 21.5, -177], 16, 16, 14)
+    s.rod(bronze, [-61, 21.5, -177], [-64, 21.5, -177], 15, 11, 14)
+  } else {
+    s.slab(parkerized, [[-192, 19.5], [-178, 19.5], [-174, 23], [-178, 26.5], [-192, 26.5]], -40, 19, 1.8)
+    s.slab(gunmetal, [[-191, 15], [-177, 15], [-171, 23], [-177, 31], [-191, 31]], -56, 17, 2)
+    for (const z of [-188, -184, -180]) s.slab(char, [[z, 18], [z + 2, 18], [z + 4, 28], [z + 2, 28]], -64, 2.7, 0.6)
+    s.screw(-64.4, 23, -175, 4)
+  }
+  return new Mesh(g.geometry(), material)
+}
+
 function blade(g: Forge, fine: boolean) {
   const s = new Smith(g, fine)
   // Exposed full tang between two contoured, separately milled scales.
@@ -598,22 +624,27 @@ function blade(g: Forge, fine: boolean) {
   g.label('EP-01', [-5.02, 1.2, -103], 17, 5.4, 'left', 'black')
 }
 
-function longGun(g: Forge, id: number, fine: boolean, action = g) {
+function longGun(g: Forge, id: number, fine: boolean, action: Forge) {
   if (id === 2) vesper(g, fine, action)
   else if (id === 3) halcyon(g, fine, action)
   else longbow(g, fine, action)
 }
 
-/** Coarse version of the same construction, authored into one Forge for third person. */
+/** Secondary sockets are children of the operator's grip. One skinned draw for the whole assembly. */
+export const heldJoints = { grip: 2, slide: 13, magazine: 14, weak: 15, strong: 16, lever: 17 } as const
+
 export function worldWeapon(g: Forge, id: number): void {
-  const finish = g.finish
-  if (!id) blade(g, false)
+  const frame = g.part(heldJoints.grip), action = g.part(heldJoints.slide)
+  if (!id) blade(frame, false)
   else {
-    if (id === 1) pistol(g, g, false)
-    else longGun(g, id, false)
-    magazine(g, id, false)
+    if (id === 1) pistol(frame, action, false)
+    else longGun(frame, id, false, action)
+    if (id === 2 || id === 3) {
+      const z = id === 2 ? -177 : -183
+      new Smith(g.part(heldJoints.lever), false).rod(parkerized, [-27, 22, z], [-63, 22, z], 9, 15, 7)
+    }
+    magazine(g.part(heldJoints.magazine), id, false)
   }
-  g.finish = finish
 }
 
 export function buildWeapon(id: number, material: Material) {
@@ -631,7 +662,15 @@ export function buildWeapon(id: number, material: Material) {
   const clip = id ? new Mesh(mag.geometry(), material) : undefined
   if (slide) model.add(slide)
   if (clip) model.add(clip)
-  const { strong, weak } = hands(id, support[id], material)
-  model.add(strong, weak)
-  return { model, slide, clip, weak }
+  const lever = charger(id, material)
+  if (lever) model.add(lever)
+  // A spent magazine has empty witness holes and no cartridge between the feed lips.
+  const shell = new Forge()
+  if (id) magazine(shell, id, false)
+  const spent = id ? new Mesh(shell.geometry(), material) : undefined
+  if (spent) { spent.visible = false; model.add(spent) }
+  const gloves = hands(id, support[id], material)
+  model.add(gloves.strong, gloves.weak)
+  for (const arm of gloves.sleeves) model.add(arm.mesh)
+  return { model, slide, clip, spent, lever, ...gloves }
 }

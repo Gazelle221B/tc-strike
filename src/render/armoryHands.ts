@@ -115,7 +115,8 @@ function sleeve(g: Forge, wrist: Point, elbow: Point, signature = false) {
   }
 }
 
-function grip(g: Forge, x: number, y: number, z: number, side: number, trigger: boolean, detailed = true, extended = false) {
+function grip(g: Forge, x: number, y: number, z: number, side: number, trigger: boolean, detailed = true,
+  extended = false, operating = false) {
   g.finish = 'leather'
   const palmProfile: [number, number, number, number?, number?][] = [
     [-48, 31, 49, side * 3, 10], [-31, 48, 70, 0, 5], [9, 53, 83],
@@ -129,9 +130,18 @@ function grip(g: Forge, x: number, y: number, z: number, side: number, trigger: 
   for (let i = 0; i < 4; i++) {
     const h = y + 29 - i * 20
     const index = trigger && i === 0
-    digit(g, [[x - side * 2, h, z - 25], [x - side * 14, h + (index ? 7 : 1), z - (index ? 61 : 47)],
-      [x - side * (detailed ? 48 : 37), h + (index ? 6 : 0), z - (index ? 68 : 47)],
-      [x - side * (detailed ? 64 : 48), h - 2, z - (index ? 51 : 29)]], (detailed ? 23 : 21) - i * (detailed ? 0.9 : 1.2), detailed)
+    // The backstrap sweeps rearward under the ring and little fingers.
+    const back = (i - 1) * 3.5
+    const finger: Point[] = operating
+      ? [[x, h, z - 20], [x - side * 10, h + 2, z - 38], [x - side * 36, h + 3, z - 39],
+        [x - side * 47, h - 3, z - 20]]
+      : trigger && !index
+        ? [[x - 2, h - 4, z - 13 + back], [x - 12, h - 5, z - 30 + back],
+          [x - 48, h - 5, z - 29 + back], [x - 60, h - 8, z + 6 + back]]
+        : [[x - side * 2, h, z - 25], [x - side * 14, h + 1, z - (index ? 56 : 47)],
+          [x - side * (detailed ? 48 : 37), h - (index ? 2 : 0), z - (index ? 63 : 47)],
+          [x - side * (detailed ? 60 : 48), h - 2, z - (index ? 47 : 24)]]
+    digit(g, finger, (detailed ? 23 : 21) - i * (detailed ? 0.9 : 1.2), detailed)
     if (detailed) {
       g.finish = 'rubber'
       g.loft(pad, [x + side * 25, h, z - 15], [[-8, 5, 16], [-5, 11, 25],
@@ -140,7 +150,10 @@ function grip(g: Forge, x: number, y: number, z: number, side: number, trigger: 
       g.span(edge, [x + side * 28, h - 5, z - 20], [x + side * 29, h + 4, z - 20], 1, 0.8, 5)
     }
   }
-  if (!extended) digit(g, [[x - side * 2, y + 16, z + 26], [x - side * 30, y + 31, z + 32],
+  if (!extended) digit(g, operating
+    ? [[x - side * 2, y + 19, z + 14], [x - side * 16, y + 36, z + 9], [x - side * 29, y + 35, z - 6],
+      [x - side * 31, y + 27, z - 24]]
+    : [[x - side * 2, y + 16, z + 26], [x - side * 30, y + 31, z + 32],
     [x - side * 51, y + 38, z + 13], [x - side * 54, y + 32, z - 15]], 26, detailed)
   if (detailed) {
     gloveSeam(g, x, y, z, side)
@@ -149,7 +162,7 @@ function grip(g: Forge, x: number, y: number, z: number, side: number, trigger: 
   }
 }
 
-function cradle(g: Forge, z: number) {
+function cradle(g: Forge, z: number, operating = false) {
   g.finish = 'leather'
   g.loft(leather, [-43, -36, z + 7], [[-35, 33, 57, -3, 15], [-22, 53, 77], [8, 61, 97],
     [28, 43, 80], [34, 24, 57], [37, 3, 10]], 12)
@@ -157,19 +170,37 @@ function cradle(g: Forge, z: number) {
   g.loft(cloth, [-65, -35, z + 9], [[-25, 9, 48], [-12, 17, 79], [17, 17, 83], [25, 10, 65]], 10)
   for (let i = 0; i < 4; i++) {
     const at = z - 31 + i * 22
-    digit(g, [[-42, -38, at], [-10, -57, at - 2], [22, -47, at - 3], [39, -21, at - 6]], 23 - i * 1.5)
+    digit(g, operating
+      ? [[-42, -38, at], [-17, -41, at - 1], [12, -27, at - 3], [15, -5, at - 5]]
+      : [[-42, -38, at], [-10, -57, at - 2], [22, -47, at - 3], [34, -15, at - 6]], 23 - i * 1.5)
     g.finish = 'rubber'
     g.loft(pad, [-66, -28, at + 2], [[-13, 8, 11], [-7, 15, 18], [9, 16, 18], [13, 8, 11]], 8)
     g.finish = 'fabric'
     g.span(edge, [-73, -35, at - 3], [-74, -20, at - 3], 1, 0.8, 5)
   }
-  digit(g, [[-58, -18, z + 35], [-59, 5, z + 11], [-46, 18, z - 19], [-33, 16, z - 43]], 27)
+  digit(g, operating
+    ? [[-52, -19, z + 24], [-46, 0, z + 6], [-34, 3, z - 19], [-15, -4, z - 26]]
+    : [[-58, -18, z + 35], [-59, 5, z + 11], [-46, 18, z - 19], [-33, 16, z - 43]], 27)
   g.finish = 'fabric'
   g.span(edge, [-73, -47, z + 31], [-74, -23, z + 18], 1.3, 0.8, 5)
 }
 
+/** Keep the cuff on the wrist while a hand moves independently from its elbow. */
+function forearm(material: Material, wrist: Point, elbow: Point, left: boolean) {
+  const g = new Forge()
+  sleeve(g, wrist, elbow, left)
+  const pivot = new Vector3(...wrist)
+  const axis = new Vector3(...elbow).sub(pivot).normalize()
+  const mesh = new Mesh(g.geometry().translate(-wrist[0], -wrist[1], -wrist[2]), material)
+  mesh.position.copy(pivot)
+  return { mesh, pivot, axis, left }
+}
+
 export function hands(id: number, support: number, material: Material) {
+  const sleeves: ReturnType<typeof forearm>[] = []
   const right = new Forge(), left = new Forge()
+  const pinch = id === 4 ? new Forge() : undefined
+  const hook = id > 0 && id < 4 ? new Forge() : undefined
   if (id === 0) {
     sleeve(right, [48, -19, 18], [128, -286, 222])
     right.finish = 'leather'
@@ -201,36 +232,51 @@ export function hands(id: number, support: number, material: Material) {
     }
     digit(left, [[-374, -40, -69], [-347, -30, -81], [-332, -30, -103], [-330, -40, -121]], 25)
   } else {
-    sleeve(right, [45, -91, 51], [175, -194, 310])
+    if (id === 4) sleeves.push(forearm(material, [45, -91, 51], [175, -194, 310], false))
+    else sleeve(right, [45, -91, 51], [175, -194, 310])
     grip(right, 33, -69, 3, 1, true)
+    if (pinch) grip(pinch, 33, -69, 3, 1, true, true, false, true)
     if (id === 1 || id === 2) {
       const x = id === 1 ? -39 : -32
       const z = id === 1 ? -17 : -support
-      sleeve(left, [x - 22, -95, z + 32], [-337, -215, 207], true)
-      grip(left, x, id === 1 ? -72 : -81, z, -1, false, true, id === 1)
-      if (id === 1) {
-        // The support thumb lies alongside the frame. The firing thumb rests on its base.
-        digit(left, [[-48, -59, -8], [-45, -41, -43], [-32, -33, -72], [-27, -31, -97]], 23)
-        left.finish = 'leather'
-        left.loft(leather, [-46, -54, -21], [[-16, 28, 72], [-5, 35, 71], [6, 31, 63], [12, 20, 49]], 12, [0.15, 0, 0.12])
-        left.finish = 'fabric'
-        left.span(edge, [-61, -46, -7], [-52, -41, -40], 1.6, 1.35, 6)
+      sleeves.push(forearm(material, [x - 22, -95, z + 32], [-337, -215, 207], true))
+      for (const g of [left, hook!]) {
+        const operating = g === hook
+        grip(g, x, id === 1 ? -72 : -81, z, -1, false, true, id === 1, operating)
+        if (id === 1) {
+          // Thumb slides across the rear serrations while the fingertips pinch the far side.
+          digit(g, operating
+            ? [[-48, -59, -8], [-45, -39, -19], [-32, -30, -28], [-15, -28, -46]]
+            : [[-48, -59, -8], [-45, -41, -43], [-32, -33, -72], [-27, -31, -97]], 23)
+          g.finish = 'leather'
+          g.loft(leather, [-46, -54, -21], [[-16, 28, 72], [-5, 35, 71], [6, 31, 63], [12, 20, 49]], 12, [0.15, 0, 0.12])
+          g.finish = 'fabric'
+          g.span(edge, [-61, -46, -7], [-52, -41, -40], 1.6, 1.35, 6)
+        }
       }
     } else {
       const z = -support
-      sleeve(left, [-66, -68, z + 40], [-336, -208, 159], true)
+      sleeves.push(forearm(material, [-66, -68, z + 40], [-336, -208, 159], true))
       cradle(left, z)
+      if (hook) cradle(hook, z, true)
     }
   }
   const offhand = left.geometry()
   // Preserve the balance-hand pivot consumed by the existing knife slash animation.
   if (!id) offhand.translate(395, 39, 79)
-  return { strong: new Mesh(right.geometry(), material), weak: new Mesh(offhand, material) }
+  const firing = right.geometry()
+  for (const [base, fingers] of [[firing, pinch], [offhand, hook]] as const) {
+    if (!fingers) continue
+    const pose = fingers.geometry()
+    base.morphAttributes.position = [pose.getAttribute('position')]
+    base.morphAttributes.normal = [pose.getAttribute('normal')]
+  }
+  return { strong: new Mesh(firing, material), weak: new Mesh(offhand, material), sleeves }
 }
 
 /** Shared weapon-space sockets; operator arm segments meet the glove at these centres. */
-export function worldHands(g: Forge, id: number, support: number): void {
-  grip(g, 32, -43, 0, 1, id !== 0, false)
-  grip(g, id === 0 ? -180 : -32, -43, -support, -1, false, false)
+export function worldHands(g: Forge, id: number, support: number, joints?: { strong: number; weak: number }): void {
+  grip(joints ? g.part(joints.strong) : g, 32, -53, 0, 1, id !== 0, false)
+  grip(joints ? g.part(joints.weak) : g, id === 0 ? -180 : -32, -48, -support, -1, false, false)
   g.finish = 'auto'
 }

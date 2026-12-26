@@ -221,6 +221,11 @@ async function smoke(browser, url) {
 async function gate(browser, url) {
   const { page, start } = await open(browser, url)
   try {
+    // This route uses only WASD, inspection and the trigger. On Windows a locked
+    // headless window can still receive desktop mouse deltas and veer into a crate.
+    await page.evaluate(() => window.addEventListener('mousemove', e => {
+      if (document.pointerLockElement) e.stopImmediatePropagation()
+    }, { capture: true }))
     await startRound(page, start)
     await page.keyboard.press('Space')
     await page.waitForFunction(() => window.__tcStrike.phase === 'live')

@@ -171,7 +171,7 @@ export function SoundStage({ settings, onExit }: { settings: Settings; onExit: (
       made = next
       setSim(next)
     }).catch(() => { if (!gone) setDemoNotice('The map could not load, so the demo is off. Reload the page to retry.') })
-    for (const file of ['report.wav', 'latch.wav']) clips.current?.get(file).catch(() => {})
+    for (const { clip } of emitters) clips.current?.get(clip).catch(() => {})
     return () => {
       gone = true
       made?.game.free()
@@ -491,7 +491,7 @@ export function SoundStage({ settings, onExit }: { settings: Settings; onExit: (
           <output>{measured === undefined ? '' : signed(measured, 1) + ' dB measured'}</output></p>
         <canvas ref={plot} role="img" aria-label="Measured spectrum of the last shot at the muzzle and at your ears" />
       </div>
-      <p class="ss-note" role="status">{demoNotice || 'Drag the shooter, let go to fire. Teal ground has a clear line to you. You hear the recorded layer only. A match adds synth layers.'}</p>
+      <p class="ss-note" role="status">{demoNotice || 'Drag the shooter, let go to fire. Teal ground has a clear line to you. Each weapon uses its own shot with the match’s distance and wall filtering.'}</p>
     </section>
   </main>
 }

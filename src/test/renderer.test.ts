@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { PerspectiveCamera } from 'three/webgpu'
+import { PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { layout } from '../game/layout'
 import type { GameEvent, GameView, Vec3 } from '../game/layout'
 import { defaultSettings } from '../game/settings'
@@ -10,10 +10,12 @@ it('consumes delayed automatic shot confirmations individually without replaying
   const update = vi.fn()
   const renderer: GameRenderer = Object.assign(Object.create(GameRenderer.prototype), {
     camera: new PerspectiveCamera(),
+    viewCamera: new PerspectiveCamera(54),
+    barrel: new Vector3(),
     actors: { update: vi.fn() },
     shutters: { update: vi.fn() },
     effects: { shot, update: vi.fn() },
-    model: { update, muzzle: vi.fn() },
+    model: { update, muzzle: () => new Vector3(0.16, -0.07, -0.85) },
     renderer: { shadowMap: {}, render: vi.fn(), clearDepth: vi.fn() },
     resize: vi.fn(),
     settings: defaultSettings,

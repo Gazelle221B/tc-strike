@@ -12,10 +12,11 @@ An original browser game and free technical demo by [Gazelle221B](https://github
 | [Breakwater](public/media/breakwater.mp3) | [ACE Music](https://acemusic.ai) v1 Flash, generated locally on Linux | Showmatch score |
 | [English](public/media/radio-en.mp3) and [Japanese](public/media/radio-ja.mp3) radio | Fish Audio Drama 3, generated locally on Linux | 11 calls per language, including match point and last player standing |
 | [Arena commentary](public/media/caster.mp3) | Fish Audio Drama 3, generated locally on Linux | 11 English calls, selected from match events and team state |
-| [Report](public/media/report.wav), [Latch](public/media/latch.wav), [Breach](public/media/breach.wav) | OpenAI Sound | Gunfire, mechanisms and collapsing shutters |
+| [P-9](public/media/p9.wav), [Vesper](public/media/vesper.wav), [Halcyon](public/media/halcyon.wav), [Longbow](public/media/longbow.wav) | OpenAI Sound, edited and mixed for ECHO PIER | Distinct single-shot gunfire recordings |
+| [Bolt](public/media/bolt.wav), [Latch](public/media/latch.wav), [Breach](public/media/breach.wav) | OpenAI Sound | Bolt action, mechanisms and collapsing shutters |
 | [Tag](public/media/tag.wav), [Crystal](public/media/crystal.wav), [Surge](public/media/surge.wav), [Victory](public/media/victory.wav) | OpenAI Sound | Hit confirmation, headshots, streaks and wins |
 
-The [Web Audio mixer](src/audio/sfx.ts) combines recordings with synthesized transients, spatial attenuation, filtering and priority-based mixing. The [Sound stage](https://gazelle221b.github.io/tc-strike/#sound) plays the same twelve recordings and measures audio locally. The mix does not use microphone input.
+The [Web Audio mixer](src/audio/sfx.ts) combines recordings with synthesized cues, spatial attenuation, filtering and priority-based mixing. The [Sound stage](https://gazelle221b.github.io/tc-strike/#sound) plays the same sixteen recordings and measures audio locally. Its spatial gunfire demo uses each weapon's own recording at the match mix level. The mix does not use microphone input.
 
 Model terms are available in the [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE) and the [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE).
 

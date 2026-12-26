@@ -164,7 +164,7 @@ export function Showmatch({ graphics, settings, onExit, music, toggleMusic, onAr
       if (controls.current.sound && !holding.current) void sfx.resume()
       const game = sim.game
       const meter = new FrameMeter()
-      const recorder = new ReelRecorder()
+      const recorder = new ReelRecorder(25)
       let wall = 0
       let acc = 0
       let previousDraw = -Infinity

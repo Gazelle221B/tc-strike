@@ -33,19 +33,23 @@
 
 ## 装備を見る
 
-[Armory](https://gazelle221b.github.io/tc-strike/#armory) では **Operators** から隊員 6 人と手に持たせる武器を選べます。**Weapons** に切り替えると、一人称と同じモデルをドラッグで回転、ホイールやピンチで 240% まで拡大できます。銃の **Action view** をオンにすると可動部が開き、マガジンも見えます。
+[Armory](https://gazelle221b.github.io/tc-strike/#armory) では **Operators** から隊員 6 人と手に持たせる武器を選べます。**Motion** で歩行・走行・横移動・しゃがみ・射撃・装填を再生できます。Longbow の **Bolt action** や、各銃の **Reload** を一時停止して、手元を好きな角度から確認できます。**Weapons** に切り替えると、一人称と同じモデルをドラッグで回転、ホイールやピンチで 240% まで拡大できます。銃の **Action view** をオンにすると可動部が開き、マガジンも見えます。
 
 試合や射撃場で **I** を押し続けると、武器を横に傾けて眺められます。射撃・照準・リロードですぐに通常の構えに戻ります。この操作は移動や弾道に影響しません。
 
-[![Keel の装備と Halcyon](docs/media/armory.jpg)](https://gazelle221b.github.io/tc-strike/#armory)
+[射撃場](https://gazelle221b.github.io/tc-strike/#range) では、弾が残っているうちに **R** を押すと、マガジンだけを交換します。撃ち切ってから **R** を押すと、新しいマガジンを入れた後、P-9 はスライド、Vesper と Halcyon はコッキングレバーを引いて初弾を送ります。Longbow は発砲ごとに右手でボルトを起こし、引いて排莢します。最後の 1 発を撃った後はボルトが開いたままになり、新しいマガジンを入れてから閉じます。
+
+装填時間は P-9 が 1.25 秒、Vesper が約 1.38 秒、Halcyon が約 1.56 秒、Longbow が 2 秒です。対戦相手と同じバージョンで遊ぶため、更新後は全員がページを再読み込みしてからルームを作ってください。ブラウザで動きを減らす設定を有効にすると、武器の大きな動きや薬莢の飛び出しを抑えます。
+
+[![Halcyon の装填を一時停止した Keel の手元](docs/media/armory.jpg)](https://gazelle221b.github.io/tc-strike/#armory)
 [![Halcyon の Action view](docs/media/halcyon.jpg)](https://gazelle221b.github.io/tc-strike/#armory)
 
 ## 観戦とリプレイ
 
-[Showmatch](https://gazelle221b.github.io/tc-strike/#showmatch) は 6 人のボットによる実時間の試合です。[Decider](https://gazelle221b.github.io/tc-strike/#decider) では同じ試合を 6 対 6 の第 13 ラウンドまで進め、再生ボタンを待ちます。シード 2619 の試合を別のシミュレーションで先読みし、交戦前にカメラを切り替えます。通常速度または 0.5 倍速では英語実況も入ります。
+[Showmatch](https://gazelle221b.github.io/tc-strike/#showmatch) は 6 人のボットによる実時間の試合です。[Decider](https://gazelle221b.github.io/tc-strike/#decider) では同じ試合をスコア 6–6 の第 13 ラウンドまで進め、再生ボタンを待ちます。シード 2155 の試合を別のシミュレーションで先読みし、交戦前にカメラを切り替えます。通常速度または 0.5 倍速では英語実況も入ります。
 
 - **Next play** または **N** で次の見せ場、**1〜6** で個別視点、**0** で自動カメラ、**Sky** で俯瞰に切り替えます。**H** は配信用の表示切り替えです。
-- 試合後の **Match report → Watch replay** では最終ラウンドの直近最大 20 秒を再生できます。**Key plays** からキルや解除の直前に移動できます。左右キーは 1 秒送り・戻しです。
+- 試合後の **Match report → Watch replay** では最終ラウンドの直近最大 25 秒（通常対戦は 20 秒）を再生できます。**Key plays** からキルや解除の直前に移動できます。左右キーは 1 秒送り・戻しです。
 - **Save JSON** で記録を保存し、[Replays](https://gazelle221b.github.io/tc-strike/#replays) から読み込めます。署名では保存後の変更を検出できます。プレイヤーの本人確認や試合の公正さは保証しません。ファイルには表示名、プレー情報と端末の公開鍵が入り、同じ鍵で保存した試合は関連付けられます。
 
 [![決勝ラウンドでの 3 人抜き。実際の試合映像からのキャプチャ](docs/media/ace.jpg)](https://gazelle221b.github.io/tc-strike/#decider)
@@ -65,7 +69,7 @@
 | [Rendering](https://gazelle221b.github.io/tc-strike/#rendering) | 同じ試合、4 カメラ、各 576 フレームで SDF レイマーチングとメッシュを比較。先に動かす方式を選べます。 |
 | [Simulation](https://gazelle221b.github.io/tc-strike/#simulation) | 各 Worker で 786,432 tick の Rust/WASM 対戦を実行。独立した再実行と状態ハッシュを照合します。 |
 | [Mist network](https://gazelle221b.github.io/tc-strike/#mist) | 1 ブラウザ内の 2〜6 ノードを WebRTC で接続。通信量、入力確認時間、ホスト交代、再参加を計測します。 |
-| [Sound stage](https://gazelle221b.github.io/tc-strike/#sound) | ゲーム内の 12 音源をスペクトログラムで確認。音源と聴き手を移動して、距離や壁による変化も試せます。 |
+| [Sound stage](https://gazelle221b.github.io/tc-strike/#sound) | 銃別の発砲音とボルト動作音を含むゲーム内の 16 音源をスペクトログラムで確認。音源と聴き手を移動して、距離や壁による変化も試せます。 |
 
 描画とシミュレーションと通信の計測結果は JSON で保存できます。描画中はタブを前面に保ち、同じ解像度と設定で比較してください。フレーム間隔にはディスプレイの更新周期も影響します。対応 GPU のタイムスタンプは一部の描画パスの計測です。OS の視差効果の軽減が有効なときはメッシュのみを測定します。通信展示の数値は端末内の値です。詳しくは [Mist の検証手順](docs/mist-lab.md) を参照してください。
 

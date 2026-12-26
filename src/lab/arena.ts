@@ -11,7 +11,7 @@ import type { GameRenderer, ShotCamera } from '../render/renderer'
 const { phase, eventKind: k, playerFlags: flags } = layout
 export { botMatch } from './bots'
 // Match point. The last defender must recover a planted site.
-export const showSeed = 2619
+export const showSeed = 2155
 export const benchSeed = 360
 export const playerNames = ['Rook', 'Nori', 'Keel', 'Volt', 'Kite', 'Delta']
 export const emptyShots = new Float32Array()

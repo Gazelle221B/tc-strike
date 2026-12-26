@@ -11,7 +11,8 @@ import { params } from './sim'
 
 /** Ticks between samples: 64 Hz / 5 = 12.8 Hz. */
 const sampleTicks = 5
-const maxSeconds = 20
+// Broadcasts retain the full clutch through its defuse. Ordinary matches record 20 seconds.
+const maxSeconds = 25
 const windowTicks = maxSeconds * params.tickRate
 const msPerTick = 1000 / params.tickRate
 /** Longer gaps come from a hidden tab. The world holds still there instead of sliding. */
@@ -59,6 +60,8 @@ export class ReelRecorder {
   private latest?: GameView
   private sealed = false
 
+  constructor(private readonly seconds: 20 | 25 = 20) {}
+
   push(view: GameView, events: readonly GameEvent[]): void {
     const { phase } = layout
     const h = view.header
@@ -74,7 +77,7 @@ export class ReelRecorder {
     // Joined after the last round: there is nothing worth keeping.
     if (this.sealed && !this.frames.length) return
 
-    this.dropBefore(h.tick - windowTicks)
+    this.dropBefore(h.tick - this.seconds * params.tickRate)
     this.latest = structuredClone(view)
     for (const event of events) this.events.push({ tick: h.tick, event: structuredClone(event) })
     const cell = (tick: number) => Math.floor(tick / sampleTicks)
